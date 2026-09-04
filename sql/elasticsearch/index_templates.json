@@ -1,0 +1,45 @@
+# Elasticsearch 7.17 composable index template examples. Run one selected request in Kibana Dev Tools.
+
+# Endpoint: PUT _index_template/doc_meta_mid_template
+PUT _index_template/doc_meta_mid_template
+# JSON body
+{
+  "index_patterns": ["doc_meta_mid_*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 5,
+      "number_of_replicas": 1,
+      "refresh_interval": "30s"
+    },
+    "mappings": {
+      "properties": {
+        "module_id": { "type": "keyword" },
+        "doc_id": { "type": "keyword" }
+      }
+    }
+  }
+}
+# End JSON body
+
+# Endpoint: PUT _index_template/doc_meta_tail_template
+PUT _index_template/doc_meta_tail_template
+# JSON body
+{
+  "index_patterns": ["doc_meta_tail_*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 2,
+      "number_of_replicas": 1,
+      "refresh_interval": "30s"
+    },
+    "mappings": {
+      "properties": {
+        "module_id": { "type": "keyword" },
+        "doc_id": { "type": "keyword" }
+      }
+    }
+  }
+}
+# End JSON body

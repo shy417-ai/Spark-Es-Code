@@ -1,0 +1,52 @@
+# Elasticsearch 7.17 alias examples. Replace example module and physical-index names before running a selected request in Kibana Dev Tools.
+
+# Endpoint: POST _aliases (filtered alias for a shared Mid or Tail index)
+POST _aliases
+# JSON body
+{
+  "actions": [
+    {
+      "add": {
+        "index": "doc_meta_mid_000",
+        "alias": "doc_meta_module_example_mid",
+        "filter": {
+          "term": { "module_id": "example_mid" }
+        }
+      }
+    }
+  ]
+}
+# End JSON body
+
+# Endpoint: POST _aliases (alias for one independent Head index)
+POST _aliases
+# JSON body
+{
+  "actions": [
+    {
+      "add": {
+        "index": "doc_meta_head_example_head",
+        "alias": "doc_meta_module_example_head"
+      }
+    }
+  ]
+}
+# End JSON body
+
+# Endpoint: POST _aliases (one alias spanning a huge Head module's fixed hash indexes)
+POST _aliases
+# JSON body
+{
+  "actions": [
+    {
+      "add": {
+        "indices": [
+          "doc_meta_head_example_huge_000",
+          "doc_meta_head_example_huge_001"
+        ],
+        "alias": "doc_meta_module_example_huge"
+      }
+    }
+  ]
+}
+# End JSON body
