@@ -38,4 +38,12 @@ class RuleValidatorSpec extends AnyFunSuite {
     assert(error.getMessage.contains("targetIndex is required for module missing-target"))
     assert(error.getMessage.contains("indexPrefix is required for bucketed HEAD module missing-prefix"))
   }
+
+  test("validator rejects blank and whitespace-only module IDs") {
+    val error = intercept[IllegalArgumentException] {
+      RuleValidator.validate(Seq(rule(moduleId = ""), rule(moduleId = "   ")))
+    }
+
+    assert(error.getMessage.contains("moduleId must not be blank"))
+  }
 }

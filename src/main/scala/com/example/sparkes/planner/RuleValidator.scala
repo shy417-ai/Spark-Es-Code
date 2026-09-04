@@ -13,6 +13,7 @@ object RuleValidator {
     }
 
     rules.foreach { rule =>
+      if (rule.moduleId.trim.isEmpty) violations += "moduleId must not be blank"
       if (!ValidTiers.contains(rule.tier)) violations += s"invalid tier for module ${rule.moduleId}: ${rule.tier}"
       if (rule.docCount < 0L) violations += s"negative docCount for module ${rule.moduleId}"
       if (rule.bucketCount < 1) violations += s"bucketCount must be positive for module ${rule.moduleId}"
