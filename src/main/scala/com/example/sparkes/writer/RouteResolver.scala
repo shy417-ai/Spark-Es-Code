@@ -27,32 +27,63 @@ object RouteResolver {
       col("target_index").cast(StringType).as("__rule_target_index"),
       col("index_prefix").cast(StringType).as("__rule_index_prefix"),
       col("bucket_count").cast(IntegerType).as("__rule_bucket_count"),
+      col("doc_count").cast(LongType).as("__rule_doc_count"),
       col("enabled").cast(BooleanType).as("__rule_enabled")
     )
-    val sourceWithKey = source.withColumn("__source_module_id", trim(col("module_id").cast(StringType)))
-    val joined = sourceWithKey.join(
-      broadcast(preparedRules),
-      sourceWithKey("__source_module_id") === preparedRules("__rule_module_id"),
-      "left"
-    )
-    val docId = trim(col("doc_id").cast(StringType))
-    val moduleId = col("__source_module_id")
     val normalRule = col("__rule_tier").isin("HEAD", "MID", "TAIL") && col("__rule_bucket_count") === lit(1) &&
+      col("__rule_doc_count") >= lit(0L) &&
       length(trim(col("__rule_target_index"))).gt(0) &&
       length(trim(col("__rule_index_prefix"))).eqNullSafe(0) &&
       col("__rule_target_index").rlike(ValidIndexName)
     val bucketedRule = col("__rule_tier") === lit("HEAD") && col("__rule_bucket_count") > lit(1) &&
+      col("__rule_bucket_count") <= lit(1000) && col("__rule_doc_count") >= lit(0L) &&
       length(trim(col("__rule_target_index"))).eqNullSafe(0) &&
       length(trim(col("__rule_index_prefix"))).gt(0) &&
       col("__rule_index_prefix").rlike(ValidIndexName)
-    val validRule = normalRule || bucketedRule
+    val classifiedRules = preparedRules.withColumn(
+      "__rule_structurally_valid",
+      coalesce(normalRule || bucketedRule, lit(false))
+    )
+    val ruleStatus = classifiedRules.groupBy(col("__rule_module_id")).agg(
+      count(lit(1)).as("__rule_count"),
+      max(when(!coalesce(col("__rule_enabled"), lit(false)), lit(1)).otherwise(lit(0))).as("__has_disabled_rule"),
+      max(when(!col("__rule_structurally_valid"), lit(1)).otherwise(lit(0))).as("__has_invalid_rule"),
+      first(col("__rule_target_index")).as("__route_target_index"),
+      first(col("__rule_index_prefix")).as("__route_index_prefix"),
+      first(col("__rule_bucket_count")).as("__route_bucket_count")
+    ).withColumn(
+      "__rule_status",
+      when(col("__rule_count") > lit(1L), lit("duplicate_rule"))
+        .when(col("__has_disabled_rule") > lit(0), lit("disabled_rule"))
+        .when(col("__has_invalid_rule") > lit(0), lit("invalid_rule"))
+        .otherwise(lit("valid_rule"))
+    )
+    val routingRules = ruleStatus.filter(col("__rule_status") === lit("valid_rule")).select(
+      col("__rule_module_id").as("__routing_module_id"),
+      col("__route_target_index").as("__rule_target_index"),
+      col("__route_index_prefix").as("__rule_index_prefix"),
+      col("__route_bucket_count").as("__rule_bucket_count")
+    )
+    val statusLookup = ruleStatus.select("__rule_module_id", "__rule_status")
+    val sourceWithKey = source.withColumn("__source_module_id", trim(col("module_id").cast(StringType)))
+    val withRuleStatus = sourceWithKey.join(
+      broadcast(statusLookup),
+      sourceWithKey("__source_module_id") === statusLookup("__rule_module_id"),
+      "left"
+    )
+    val joined = withRuleStatus.join(
+      broadcast(routingRules),
+      withRuleStatus("__source_module_id") === routingRules("__routing_module_id"),
+      "left"
+    )
+    val docId = trim(col("doc_id").cast(StringType))
+    val moduleId = col("__source_module_id")
     val errorReason = when(docId.isNull || length(docId) === 0, lit("blank_doc_id"))
       .when(moduleId.isNull || length(moduleId) === 0, lit("blank_module_id"))
-      .when(col("__rule_module_id").isNull, lit("missing_rule"))
-      .when(!coalesce(col("__rule_enabled"), lit(false)), lit("disabled_rule"))
-      .when(!validRule, lit("invalid_rule"))
+      .when(col("__rule_status").isNull, lit("missing_rule"))
+      .when(col("__rule_status") =!= lit("valid_rule"), col("__rule_status"))
     val target = when(
-      bucketedRule,
+      col("__rule_bucket_count") > lit(1),
       concat(
         col("__rule_index_prefix"),
         format_string("_%03d", pmod(xxhash64(col("doc_id")), col("__rule_bucket_count")))

@@ -87,12 +87,46 @@ class RouteResolverSpec extends AnyFunSuite with BeforeAndAfterAll {
     assert(errors.values.forall(_._3 != null))
   }
 
+  test("uses only enabled valid unique rules and errors every other rule state once") {
+    val activeSpark = spark
+    import activeSpark.implicits._
+    val source = Seq(
+      ("valid", "doc-valid"),
+      ("disabled", "doc-disabled"),
+      ("negative", "doc-negative"),
+      ("too-many-buckets", "doc-too-many-buckets"),
+      ("duplicate", "doc-duplicate")
+    ).toDF("module_id", "doc_id")
+    val rules = Seq(
+      rule("valid", "MID", "doc_meta_mid_000"),
+      rule("disabled", "MID", "doc_meta_mid_001", enabled = false),
+      rule("negative", "MID", "doc_meta_mid_002", docCount = -1L),
+      rule("too-many-buckets", "HEAD", "", "doc_meta_head_many", bucketCount = 1001),
+      rule("duplicate", "MID", "doc_meta_mid_003"),
+      rule("duplicate", "MID", "doc_meta_mid_004")
+    )
+
+    val routed = RouteResolver.resolve(source, rules, "daily-43")
+    val business = routed.businessRows.select("doc_id", "es_target_index").as[(String, String)].collect().toSeq
+    val errors = routed.errorRows.select("doc_id", "error_reason").as[(String, String)].collect().toMap
+
+    assert(business == Seq("doc-valid" -> "doc_meta_mid_000"))
+    assert(errors == Map(
+      "doc-disabled" -> "disabled_rule",
+      "doc-negative" -> "invalid_rule",
+      "doc-too-many-buckets" -> "invalid_rule",
+      "doc-duplicate" -> "duplicate_rule"
+    ))
+    assert(routed.errorRows.filter("doc_id = 'doc-duplicate'").count() == 1L)
+  }
+
   private def rule(
       moduleId: String,
       tier: String,
       targetIndex: String,
       indexPrefix: String = "",
       bucketCount: Int = 1,
-      enabled: Boolean = true
-  ): IndexRule = IndexRule(moduleId, tier, targetIndex, indexPrefix, bucketCount, 1L, None, enabled, now, now)
+      enabled: Boolean = true,
+      docCount: Long = 1L
+  ): IndexRule = IndexRule(moduleId, tier, targetIndex, indexPrefix, bucketCount, docCount, None, enabled, now, now)
 }
