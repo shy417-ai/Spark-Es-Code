@@ -39,7 +39,11 @@ The writer broadcasts the rule snapshot, sends invalid or unmatched rows to its 
 
 ## Configuration and safety
 
-Every supported setting resolves as **CLI option > upper-case environment variable (hyphens become underscores) > code default**. For example, `--source-table` overrides `SOURCE_TABLE`, which overrides `default.source_table`. The planner defaults are `mode=init`, `planner-type=greedy`, `rule-table=default.module_index_rule`, eight Mid indexes, four Tail indexes, and `index-root=doc_meta`. Writer defaults are `dry-run=false`, `write-partitions=1`, `error-index=module_index_error`, `error-count-threshold=0`, and `error-ratio-threshold=0.0`.
+Application settings accepted as CLI flags resolve as **CLI option > upper-case environment variable (hyphens become underscores) > code default**. For example, `--source-table` overrides `SOURCE_TABLE`, which overrides `default.source_table`. This applies to planner and writer options, including the supported `--es-*` connector flags; it does not describe runner controls that have no CLI flag.
+
+The complete planner defaults are `--mode=init`, `--planner-type=greedy`, `--source-table=default.source_table`, `--rule-table=default.module_index_rule`, `--allow-reinitialize=false`, `--tail-upper-exclusive=20000000`, `--mid-upper-inclusive=100000000`, `--huge-head-threshold-exclusive=500000000`, `--docs-per-head-bucket=500000000`, `--mid-index-count=8`, `--tail-index-count=4`, and `--index-root=doc_meta`. Writer defaults are `--source-table=default.source_table`, `--rule-table=default.module_index_rule`, `--dry-run=false`, `--write-partitions=1`, `--error-index=module_index_error`, `--error-count-threshold=0`, and `--error-ratio-threshold=0.0`.
+
+Runner controls are environment-only: `SPARK_SUBMIT=spark-submit` and `APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar` select the launcher and artifact for all three scripts; `LOG_DIR=logs/es_backfill` selects per-attempt log storage only for `es_full_backfill.sh`. They are not CLI flags and therefore cannot be overridden by a task option.
 
 The writer accepts only these connector flags: `--es-nodes`, `--es-port`, `--es-net-ssl`, `--es-nodes-wan-only`, `--es-batch-size-entries`, `--es-batch-size-bytes`, and `--es-http-timeout`. Do not try to override `es.mapping.id`, `es.write.operation`, or `es.mapping.exclude`; the job fixes them for safe dynamic routing.
 

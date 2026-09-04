@@ -76,6 +76,19 @@ jq -e '
 ' "$temp_dir/templates-2.json" >/dev/null || fail "Tail template must define the ES 7.17 shard, refresh, and placeholder mapping defaults"
 
 for expected in \
+  '--tail-upper-exclusive=20000000' \
+  '--mid-upper-inclusive=100000000' \
+  '--huge-head-threshold-exclusive=500000000' \
+  '--docs-per-head-bucket=500000000' \
+  '--mid-index-count=8' \
+  '--tail-index-count=4' \
+  '--index-root=doc_meta' \
+  'CLI option > upper-case environment variable' \
+  'Runner controls are environment-only' \
+  'They are not CLI flags' \
+  'SPARK_SUBMIT=spark-submit' \
+  'APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar' \
+  'LOG_DIR=logs/es_backfill' \
   'module_index_planner.sh --mode init --planner-type greedy' \
   'module_index_planner.sh --mode daily --batch-id' \
   '--planner-type sql' \
