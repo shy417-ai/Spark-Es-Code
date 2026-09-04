@@ -54,6 +54,7 @@ object RuleStateService {
     val markers = matchedExisting.map(_.lastBatchId.contains(batchId))
 
     if (stats.nonEmpty && matchedExisting.size == stats.size && markers.forall(identity)) {
+      RuleValidator.validate(existing)
       PlanningResult(existing, PlanningStatus.AlreadyApplied)
     } else if (markers.exists(identity)) {
       throw new IllegalStateException("partially applied batch")

@@ -93,6 +93,19 @@ class RuleStateServiceSpec extends AnyFunSuite {
     assert(result.rules.map(_.docCount) == Seq(12L, 13L))
   }
 
+  test("daily validates existing rules before returning AlreadyApplied") {
+    val error = intercept[IllegalArgumentException] {
+      RuleStateService.plan(
+        config("daily", Some("batch-4")),
+        Seq(ModuleStat("one", 2L)),
+        Seq(rule(moduleId = "one", lastBatchId = Some("batch-4")), rule(moduleId = "one", lastBatchId = Some("batch-4"))),
+        new GreedyPlanner(), settings, now
+      )
+    }
+
+    assert(error.getMessage.contains("duplicate moduleId: one"))
+  }
+
   test("daily rejects partially applied current modules") {
     val error = intercept[IllegalStateException] {
       RuleStateService.plan(
