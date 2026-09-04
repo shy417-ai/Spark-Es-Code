@@ -15,10 +15,19 @@ final case class WriterConfig(
 
 object WriterConfig {
   private val Allowed = Set("source-table", "rule-table", "where", "batch-id", "dry-run", "write-partitions", "error-index", "error-count-threshold", "error-ratio-threshold")
+  private val EsOptionNames = Set(
+    "es-nodes",
+    "es-port",
+    "es-net-ssl",
+    "es-nodes-wan-only",
+    "es-batch-size-entries",
+    "es-batch-size-bytes",
+    "es-http-timeout"
+  )
 
   def from(args: Array[String], env: Map[String, String]): WriterConfig = {
     val parsed = Cli.parse(args)
-    val unknown = parsed.keys.filterNot(name => Allowed(name) || name.startsWith("es-")).headOption
+    val unknown = parsed.keys.filterNot(name => Allowed(name) || EsOptionNames(name)).headOption
     unknown.foreach(name => throw new IllegalArgumentException(s"Unknown option: --$name"))
     val batchId = Cli.optional("batch-id", parsed, env).map(batch)
     val partitions = integer("write-partitions", Cli.value("write-partitions", parsed, env, "1"))
@@ -40,10 +49,14 @@ object WriterConfig {
   }
 
   private def esOptions(parsed: Map[String, String], env: Map[String, String]): Map[String, String] = {
-    val cli = parsed.collect { case (name, value) if name.startsWith("es-") => name -> value }
-    val environment = env.collect { case (name, value) if name.startsWith("ES_") => name.toLowerCase.replace('_', '-') -> value }
+    val cli = parsed.collect { case (name, value) if EsOptionNames(name) => dottedEsKey(name) -> value }
+    val environment = env.collect {
+      case (name, value) if EsOptionNames(name.toLowerCase.replace('_', '-')) => dottedEsKey(name.toLowerCase.replace('_', '-')) -> value
+    }
     environment ++ cli
   }
+
+  private def dottedEsKey(name: String): String = name.replace('-', '.')
 
   private def batch(raw: String): Int = {
     val value = integer("batch-id", raw)

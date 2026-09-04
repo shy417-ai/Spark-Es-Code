@@ -69,3 +69,46 @@ The manual assertions covered CLI precedence, `daily` requiring `batch-id`, and 
 
 - Maven dependency resolution did not complete within the parent-authorized bounded window, so Maven/ScalaTest GREEN evidence is unavailable. A later environment with a warm or reachable Maven cache should run `mvn -q -DwildcardSuites=com.example.sparkes.config.CliSpec test`.
 - The provided test suite contains the three required acceptance cases; additional strict-validation cases are implemented but were not added as tests because the task brief limited the requested test file contents.
+
+## Fix round 1: review findings
+
+### What changed
+
+- Replaced generic `es-` prefix acceptance with an explicit allow-list for the seven ES settings present in the example configuration.
+- Made whitespace-only CLI values invalid, so `--batch-id "  "` cannot be converted to an absent optional value.
+- Normalized permitted CLI (`--es-net-ssl`) and environment (`ES_NET_SSL`) ES names to connector keys (`es.net.ssl`).
+
+### Covering tests
+
+Added `CliSpec` cases for unknown ES options, an explicitly blank writer batch id, and dotted `esOptions` keys from both CLI and environment values.
+
+### RED evidence
+
+Before the fix, the local Scala reproduction command was:
+
+```text
+workspace_tmp=$(mktemp -d /private/tmp/sparkes-config-red-XXXXXX) && scalac -d "$workspace_tmp" ... && scala -nc -cp "$workspace_tmp" -e '<new regression assertions>'
+```
+
+It exited 1 with:
+
+```text
+java.lang.AssertionError: assertion failed
+```
+
+The first assertion expected `--es-noeds` to be rejected; the implementation accepted it.
+
+### GREEN / static verification
+
+Maven was not run, per the instruction to avoid more dependency downloads. The bounded local verification command was:
+
+```text
+workspace_tmp=$(mktemp -d /private/tmp/sparkes-config-green-XXXXXX) && scalac -d "$workspace_tmp" src/main/scala/com/example/sparkes/config/Cli.scala src/main/scala/com/example/sparkes/config/PlannerConfig.scala src/main/scala/com/example/sparkes/config/WriterConfig.scala && scala -nc -cp "$workspace_tmp" -e '<all original and new assertions>' && git diff --check && xmllint --noout pom.xml
+```
+
+Output and result:
+
+```text
+configuration regression checks passed
+exit 0
+```

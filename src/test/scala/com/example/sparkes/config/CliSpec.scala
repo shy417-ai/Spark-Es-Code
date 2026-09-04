@@ -20,4 +20,25 @@ class CliSpec extends AnyFunSuite {
       WriterConfig.from(Array("--batch-id", "128"), Map.empty)
     }
   }
+
+  test("writer rejects unknown Elasticsearch options") {
+    intercept[IllegalArgumentException] {
+      WriterConfig.from(Array("--es-noeds", "es.example.net"), Map.empty)
+    }
+  }
+
+  test("writer rejects a blank explicitly supplied batch id") {
+    intercept[IllegalArgumentException] {
+      WriterConfig.from(Array("--batch-id", "  "), Map.empty)
+    }
+  }
+
+  test("writer emits dotted Elasticsearch keys from CLI and environment") {
+    val config = WriterConfig.from(
+      Array("--es-net-ssl", "true"),
+      Map("ES_NODES" -> "es.example.net")
+    )
+    assert(config.esOptions("es.net.ssl") == "true")
+    assert(config.esOptions("es.nodes") == "es.example.net")
+  }
 }

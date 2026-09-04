@@ -8,6 +8,7 @@ object Cli {
       if (!flag.startsWith("--") || flag.length == 2) throw new IllegalArgumentException(s"Invalid option: ${redact(flag, rawValue)}")
       val name = flag.drop(2)
       if (rawValue.startsWith("--")) throw new IllegalArgumentException(s"Missing value for --$name")
+      if (rawValue.trim.isEmpty) throw new IllegalArgumentException(s"Missing value for --$name")
       if (parsed.contains(name)) throw new IllegalArgumentException(s"Duplicate option: --$name")
       parsed + (name -> rawValue)
     }
