@@ -67,6 +67,21 @@ run_backfill() {
 mkdir -p "$attempts"
 : > "$temp_dir/app.jar"
 
+help_output=$("$script" --help)
+for default in \
+  'LOG_DIR=logs/es_backfill' \
+  'SPARK_SUBMIT=spark-submit' \
+  'APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar' \
+  '--source-table=default.source_table' \
+  '--rule-table=default.module_index_rule' \
+  '--dry-run=false' \
+  '--write-partitions=1' \
+  '--error-index=module_index_error' \
+  '--error-count-threshold=0' \
+  '--error-ratio-threshold=0.0'; do
+  [[ "$help_output" == *"$default"* ]] || fail "backfill help should show delegated default $default"
+done
+
 run_backfill
 expected_all=$(seq 0 127)
 assert_equals "$expected_all" "$(cat "$invocations")" "full backfill should submit batches 0 through 127 once"

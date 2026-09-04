@@ -53,3 +53,30 @@ The displayed failed IDs are the intentional persistent-failure scenario. Additi
 ## Commit
 
 - `feat: add planner daily and backfill runners`
+
+## Fix Round 1: Backfill Help Defaults
+
+`es_full_backfill.sh --help` now displays the wrapper's `LOG_DIR`,
+`SPARK_SUBMIT`, and `APP_JAR` defaults together with every delegated writer
+default. The fake-submit harness first verified the missing value as RED:
+
+```text
+FAIL: backfill help should show delegated default SPARK_SUBMIT=spark-submit
+```
+
+Fresh verification completed without Maven or network access:
+
+```text
+bash -n bin/module_index_planner.sh
+bash -n bin/spark2es_daily.sh
+bash -n bin/es_full_backfill.sh
+bash -n src/test/bash/es_full_backfill_test.sh
+bash src/test/bash/es_full_backfill_test.sh
+```
+
+Output:
+
+```text
+Failed batch IDs: 2 9
+es_full_backfill_test: PASS
+```

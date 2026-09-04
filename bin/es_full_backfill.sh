@@ -12,8 +12,12 @@ Runs Spark2Es sequentially for batches 0 through 127, then retries batches
 that failed once. --batch-id limits the run to one batch. Writer options are
 passed unchanged to spark2es_daily.sh and use CLI > environment > default precedence.
 
-Defaults: LOG_DIR=logs/es_backfill; writer defaults are shown by
-spark2es_daily.sh --help. Per-attempt output is saved as
+Defaults: LOG_DIR=logs/es_backfill, SPARK_SUBMIT=spark-submit,
+APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar,
+--source-table=default.source_table, --rule-table=default.module_index_rule,
+--dry-run=false, --write-partitions=1, --error-index=module_index_error,
+--error-count-threshold=0, --error-ratio-threshold=0.0. Without --batch-id,
+all batches 0..127 are run. Per-attempt output is saved as
 batch-<id>-attempt-<n>.log.
 EOF
 }
