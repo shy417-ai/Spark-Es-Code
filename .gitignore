@@ -1,0 +1,12 @@
+target/
+.idea/
+.vscode/
+*.iml
+logs/
+*.log
+.env
+*.credentials
+*.credential
+*password*
+*secret*
+*token*
