@@ -1,57 +1,57 @@
-# Spark–Elasticsearch Toolkit
+# Spark–Elasticsearch 工具集
 
-This Maven/Scala toolkit plans stable module-to-index routing rules, then writes Spark rows directly to Elasticsearch 7.17 physical indexes. It contains two separate Spark entry points:
+该 Maven/Scala 工具集用于规划稳定的模块到索引路由规则，并将 Spark 数据行直接写入 Elasticsearch 7.17 的物理索引。项目包含两个相互独立的 Spark 入口：
 
-- `com.example.sparkes.planner.ModuleIndexPlanner` creates or updates `module_index_rule`.
-- `com.example.sparkes.writer.Spark2Es` reads that rule snapshot and writes the source rows.
+- `com.example.sparkes.planner.ModuleIndexPlanner`：创建或更新 `module_index_rule`。
+- `com.example.sparkes.writer.Spark2Es`：读取规则快照并写入源数据。
 
-The planner does not create Elasticsearch indexes; the writer does not modify routing rules. Provision templates, indexes, aliases, and migrations deliberately on the cluster side.
+规划器不会创建 Elasticsearch 索引，写入器也不会修改路由规则。模板、索引、别名和数据迁移需要在集群侧按运维流程单独执行。
 
-## Build and layout
+## 构建与目录
 
-Build the shaded job artifact (Spark and Elasticsearch connector dependencies are provided by the runtime):
+构建 shaded 作业包（Spark 和 Elasticsearch 连接器依赖由运行环境提供）：
 
 ```bash
 mvn package
 ```
 
-The launch scripts default to `target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar`. Create the rule table once with `sql/module_index_rule.sql`. ES 7.17 request examples are in `sql/elasticsearch/index_templates.json` and `sql/elasticsearch/alias_examples.json`; each has a labeled Kibana Dev Tools endpoint and a separately valid JSON request body.
+启动脚本默认使用 `target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar`。首次部署时使用 `sql/module_index_rule.sql` 创建规则表。Elasticsearch 7.17 请求示例位于 `sql/elasticsearch/index_templates.json` 和 `sql/elasticsearch/alias_examples.json`；每个示例均包含标注过的 Kibana Dev Tools 请求端点和可独立解析的 JSON 请求体。
 
-`conf/application-example.conf` is an inventory of non-secret Spark and connector settings; the scripts themselves accept their documented CLI options and environment variables.
+`conf/application-example.conf` 汇总了不含密钥的 Spark 与连接器配置。各启动脚本通过文档中列出的命令行选项和环境变量接收配置。
 
-## Rule state and routing
+## 规则状态与路由
 
-`default.module_index_rule` has one current rule per `module_id`:
+`default.module_index_rule` 为每个 `module_id` 保存一条当前规则：
 
-| Column | Meaning |
+| 字段 | 含义 |
 |---|---|
-| `module_id` | unique module key |
-| `tier` | `HEAD`, `MID`, or `TAIL` |
-| `target_index` | fixed physical index for normal rules |
-| `index_prefix`, `bucket_count` | fixed hash-index family for huge Head rules; normal rules use `bucket_count=1` |
-| `doc_count`, `last_batch_id` | cumulative count and idempotency marker |
-| `enabled` | writer permit switch |
-| `created_at`, `updated_at` | rule lifecycle timestamps |
+| `module_id` | 唯一模块标识 |
+| `tier` | `HEAD`、`MID` 或 `TAIL` |
+| `target_index` | 普通规则对应的固定物理索引 |
+| `index_prefix`、`bucket_count` | 超大 Head 规则使用的固定哈希索引族；普通规则使用 `bucket_count=1` |
+| `doc_count`、`last_batch_id` | 累计文档数和幂等批次标记 |
+| `enabled` | 写入许可开关 |
+| `created_at`、`updated_at` | 规则生命周期时间戳 |
 
-Defaults classify fewer than 20,000,000 documents as Tail; 20,000,000 through 100,000,000 as Mid; greater counts as Head. A Head becomes bucketed only above 500,000,000, using `ceil(doc_count / 500,000,000)` buckets with a minimum of two. With the default `index-root=doc_meta`, Mid uses `doc_meta_mid_000` through `_007`, Tail uses `_000` through `_003`, a normal Head uses `doc_meta_head_<module_id>`, and a bucketed Head uses `doc_meta_head_<module_id>_<three-digit-bucket>`.
+默认情况下，文档数少于 20,000,000 的模块归为 Tail；20,000,000 到 100,000,000（含）归为 Mid；更大的模块归为 Head。只有文档数超过 500,000,000 的 Head 才会分桶，桶数为 `ceil(doc_count / 500,000,000)`，且至少为 2。默认 `index-root=doc_meta` 时，Mid 使用 `doc_meta_mid_000` 到 `_007`，Tail 使用 `_000` 到 `_003`，普通 Head 使用 `doc_meta_head_<module_id>`，分桶 Head 使用 `doc_meta_head_<module_id>_<三位桶编号>`。
 
-The writer broadcasts the rule snapshot, sends invalid or unmatched rows to its error stream, and writes business rows directly to physical indexes with `_id=doc_id` and Elasticsearch `index` operation semantics. It never writes through an alias. Its dynamic helper field `es_target_index` is excluded from `_source`.
+写入器会广播规则快照，把无效或无法匹配的数据行发送到错误流，并以 `_id=doc_id` 和 Elasticsearch `index` 操作语义将业务数据直接写入物理索引。写入器不会通过 alias 写入；动态辅助字段 `es_target_index` 会从 `_source` 中排除。
 
-## Configuration and safety
+## 配置与安全
 
-Application settings accepted as CLI flags resolve as **CLI option > upper-case environment variable (hyphens become underscores) > code default**. For example, `--source-table` overrides `SOURCE_TABLE`, which overrides `default.source_table`. This applies to planner and writer options, including the supported `--es-*` connector flags; it does not describe runner controls that have no CLI flag.
+具有命令行选项的应用配置按 **命令行选项 > 大写环境变量（连字符转为下划线）> 代码默认值** 的优先级解析。例如，`--source-table` 覆盖 `SOURCE_TABLE`，后者覆盖 `default.source_table`。该规则适用于规划器和写入器选项，包括受支持的 `--es-*` 连接器参数；它不适用于没有对应命令行参数的 runner 控制项。
 
-The complete planner defaults are `--mode=init`, `--planner-type=greedy`, `--source-table=default.source_table`, `--rule-table=default.module_index_rule`, `--allow-reinitialize=false`, `--tail-upper-exclusive=20000000`, `--mid-upper-inclusive=100000000`, `--huge-head-threshold-exclusive=500000000`, `--docs-per-head-bucket=500000000`, `--mid-index-count=8`, `--tail-index-count=4`, and `--index-root=doc_meta`. Writer defaults are `--source-table=default.source_table`, `--rule-table=default.module_index_rule`, `--dry-run=false`, `--write-partitions=1`, `--error-index=module_index_error`, `--error-count-threshold=0`, and `--error-ratio-threshold=0.0`.
+规划器的完整默认值为：`--mode=init`、`--planner-type=greedy`、`--source-table=default.source_table`、`--rule-table=default.module_index_rule`、`--allow-reinitialize=false`、`--tail-upper-exclusive=20000000`、`--mid-upper-inclusive=100000000`、`--huge-head-threshold-exclusive=500000000`、`--docs-per-head-bucket=500000000`、`--mid-index-count=8`、`--tail-index-count=4` 和 `--index-root=doc_meta`。写入器默认值为：`--source-table=default.source_table`、`--rule-table=default.module_index_rule`、`--dry-run=false`、`--write-partitions=1`、`--error-index=module_index_error`、`--error-count-threshold=0` 和 `--error-ratio-threshold=0.0`。
 
-Runner controls are environment-only: `SPARK_SUBMIT=spark-submit` and `APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar` select the launcher and artifact for all three scripts; `LOG_DIR=logs/es_backfill` selects per-attempt log storage only for `es_full_backfill.sh`. They are not CLI flags and therefore cannot be overridden by a task option.
+以下 runner 控制项仅支持环境变量：三个脚本均通过 `SPARK_SUBMIT=spark-submit` 和 `APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar` 选择启动器和作业包；只有 `es_full_backfill.sh` 使用 `LOG_DIR=logs/es_backfill` 选择每次尝试的日志目录。这些不是命令行参数，不能由作业参数覆盖。
 
-The writer accepts only these connector flags: `--es-nodes`, `--es-port`, `--es-net-ssl`, `--es-nodes-wan-only`, `--es-batch-size-entries`, `--es-batch-size-bytes`, and `--es-http-timeout`. Do not try to override `es.mapping.id`, `es.write.operation`, or `es.mapping.exclude`; the job fixes them for safe dynamic routing.
+写入器仅接受以下连接器参数：`--es-nodes`、`--es-port`、`--es-net-ssl`、`--es-nodes-wan-only`、`--es-batch-size-entries`、`--es-batch-size-bytes` 和 `--es-http-timeout`。不要尝试覆盖 `es.mapping.id`、`es.write.operation` 或 `es.mapping.exclude`；作业会固定这些配置以保证动态路由安全。
 
-No credentials belong in this repository, command history, or the example config. The scripts intentionally expose no authentication-user/password flags, so an environment variable such as `ES_NET_HTTP_AUTH_PASS` is not forwarded automatically. Have the scheduler or platform-managed secret integration inject the Elasticsearch Hadoop connector's authentication configuration into the Spark submission/runtime (for example secure Hadoop/Spark configuration), and keep it out of logs. The CLI redacts names containing `password`, `secret`, or `token` when it reports malformed options.
+仓库、命令历史和示例配置中都不应包含凭据。脚本有意不提供认证用户名/密码参数，因此 `ES_NET_HTTP_AUTH_PASS` 之类的环境变量不会被自动转发。请让调度器或平台托管的密钥集成在 Spark 提交或运行阶段注入 Elasticsearch Hadoop 连接器的认证配置（例如通过安全的 Hadoop/Spark 配置），并确保其不会写入日志。当 CLI 报告格式错误的选项时，会对名称中包含 `password`、`secret` 或 `token` 的参数进行脱敏。
 
-## Planning rules
+## 规则规划
 
-Use the production default B planner for an initial rule snapshot:
+首次生成规则快照时，使用生产环境默认的 B 规划器：
 
 ```bash
 bin/module_index_planner.sh --mode init --planner-type greedy \
@@ -59,9 +59,9 @@ bin/module_index_planner.sh --mode init --planner-type greedy \
   --rule-table warehouse.module_index_rule
 ```
 
-`init` computes a complete replacement and refuses a non-empty rule table unless `--allow-reinitialize true` is given. That switch is an explicit, operator-controlled overwrite; take and validate a trusted metastore/storage snapshot first. It neither moves data in Elasticsearch nor switches aliases, so it is not a data migration or rollback mechanism.
+`init` 会计算完整替换结果；如果规则表非空，则拒绝执行，除非显式指定 `--allow-reinitialize true`。该开关代表运维人员明确授权覆盖，因此执行前应创建并验证可信的 metastore/存储快照。它既不会迁移 Elasticsearch 数据，也不会切换 alias，不能当作数据迁移或回滚机制。
 
-For daily increments, use a unique business batch identifier and an incremental source or filter:
+日增量处理需要使用唯一的业务批次标识，并提供增量数据源或过滤条件：
 
 ```bash
 bin/module_index_planner.sh --mode daily --batch-id 2026-09-04 \
@@ -70,11 +70,11 @@ bin/module_index_planner.sh --mode daily --batch-id 2026-09-04 \
   --where "dt = '2026-09-04'"
 ```
 
-Daily preserves every existing module's tier and physical route, only adding its observed increment to `doc_count`; new modules are planned. A repeated completely applied batch is skipped. A partly marked batch fails and requires restoration from a trusted rule-table snapshot before retrying. Do not run planner and writer concurrently: the rule table is produced, validated, then replaced with Spark overwrite semantics, which are not a cross-system transaction. If planning fails, do not start ES writing.
+Daily 会保留每个已有模块的层级和物理路由，只把本批次观测到的增量加入 `doc_count`，并为新模块分配规则。已经完整应用的重复批次会被跳过；部分模块已标记、部分未标记的批次会失败，必须先从可信规则表快照恢复再重试。不要并发运行规划器和写入器：规则表经过生成、校验后使用 Spark overwrite 语义替换，这不是跨系统事务。如果规划失败，不要启动 Elasticsearch 写入。
 
-`greedy` (B) sorts new Mid/Tail modules by descending size and puts each on the lowest-load shared index. It is the stable production choice because it accounts for existing load. `sql` (C) is a deterministic ranked modulo assignment useful for comparison and validation, but it is an approximate balance for new modules rather than the greedy load-aware result.
+`greedy`（B）按新 Mid/Tail 模块的文档数降序排列，并逐个放入当前负载最低的共享索引。它会考虑既有负载，因此是稳定的生产选择。`sql`（C）采用确定性的排名取模分配，适合对照和验证，但对新模块只提供近似均衡，而不是考虑现有负载的贪心结果。
 
-Use C with the built-in SQL, or point it at a local/Hadoop filesystem URI that returns the required planner schema; the external SQL is an allocation query, not permission to write the rule table itself:
+C 规划器可以使用内置 SQL，也可以指向返回规定规划 schema 的本地或 Hadoop 文件系统 URI。外部 SQL 只负责分配查询，不具备写规则表的权限：
 
 ```bash
 bin/module_index_planner.sh --mode init --planner-type sql \
@@ -83,9 +83,9 @@ bin/module_index_planner.sh --mode init --planner-type sql \
   --rule-table warehouse.module_index_rule
 ```
 
-## Daily writing and error policy
+## 日常写入与错误策略
 
-Run a no-write routing check first. Dry Run still reads the source and rule table and counts routes/errors, but it does not connect to Elasticsearch:
+首先执行不产生写入的路由检查。Dry Run 仍会读取源表和规则表并统计路由与错误，但不会连接 Elasticsearch：
 
 ```bash
 bin/spark2es_daily.sh --dry-run true \
@@ -93,7 +93,7 @@ bin/spark2es_daily.sh --dry-run true \
   --rule-table warehouse.module_index_rule
 ```
 
-Then perform the daily write after the associated planner run has succeeded:
+关联的规划任务成功后，再执行日常写入：
 
 ```bash
 bin/spark2es_daily.sh --dry-run false \
@@ -104,11 +104,11 @@ bin/spark2es_daily.sh --dry-run false \
   --es-port 9200 --es-net-ssl true --es-nodes-wan-only true
 ```
 
-Blank `doc_id`/`module_id`, missing, disabled, duplicate, or structurally invalid rules go to the error stream. Thresholds are checked before either business or error documents are sent. The default zero thresholds therefore fail any error and do not persist that stream. To permit bounded errors and write them to `module_index_error`, set both limits deliberately, for example `--error-count-threshold 10000 --error-ratio-threshold 0.001`, then investigate the error index before replaying. Low thresholds are a control, not a rollback: Elasticsearch writes already made before a later task failure may need an explicit cleanup/reindex plan.
+空白 `doc_id`/`module_id`，以及缺失、禁用、重复或结构无效的规则都会进入错误流。在发送业务或错误文档之前会先检查阈值。因此默认的零阈值会使任何错误直接导致任务失败，且不会持久化错误流。若允许有限错误并写入 `module_index_error`，需要显式设置两个限制，例如 `--error-count-threshold 10000 --error-ratio-threshold 0.001`，随后应在重放前调查错误索引。低阈值是一种控制手段，不是回滚机制：任务后期失败前已经完成的 Elasticsearch 写入，可能仍需要显式清理或 reindex 方案。
 
-## Backfill
+## 全量回填
 
-Backfill is deterministic over `md5(doc_id)` prefix ranges. `--batch-id` accepts `0..127`; batch 0 is `0000..01ff` and batch 127 is `fe00..ffff`. Run one selected batch:
+回填任务根据 `md5(doc_id)` 前缀范围进行确定性分片。`--batch-id` 接受 `0..127`；批次 0 对应 `0000..01ff`，批次 127 对应 `fe00..ffff`。运行单个批次：
 
 ```bash
 bin/es_full_backfill.sh --batch-id 0 \
@@ -117,7 +117,7 @@ bin/es_full_backfill.sh --batch-id 0 \
   --write-partitions 16
 ```
 
-Run all 128 sequential batches (each failed first attempt is retried once after the first pass):
+依次运行全部 128 个批次（首轮失败的批次会在首轮全部结束后重试一次）：
 
 ```bash
 bin/es_full_backfill.sh \
@@ -125,19 +125,19 @@ bin/es_full_backfill.sh \
   --rule-table warehouse.module_index_rule
 ```
 
-Per-attempt logs default to `logs/es_backfill/batch-<id>-attempt-<n>.log`; a final nonzero result prints the batch IDs still failing. Resume those IDs with `--batch-id` after addressing the cause. If the source table cannot prune on this MD5 partition predicate, each batch can trigger a full scan. First materialize a temporary source partitioned by the same 128 hash buckets, validate its count, and pass an appropriate filtered source/view; the script does not create that potentially large copy automatically.
+每次尝试的日志默认写入 `logs/es_backfill/batch-<id>-attempt-<n>.log`。若最终仍有失败，脚本以非零状态退出并打印失败批次 ID。处理原因后，可使用 `--batch-id` 继续运行对应批次。如果源表无法针对 MD5 分区条件做裁剪，每个批次都可能触发一次全表扫描。此时应先创建按相同 128 个哈希桶分区的临时数据源，核对记录数后传入合适的过滤源或视图；脚本不会自动创建这份可能非常庞大的副本。
 
-## Elasticsearch templates, aliases, and migrations
+## Elasticsearch 模板、alias 与迁移
 
-Apply the Mid and Tail composable templates from `sql/elasticsearch/index_templates.json` before creating matching physical indexes. The examples use `refresh_interval=30s`, 5 Mid primaries/1 replica and 2 Tail primaries/1 replica, with only `module_id` and `doc_id` keyword placeholders. Replace them with the full, identical business mapping before production use. Size for roughly 20 GB per primary shard and prepare expansion before 25 GB; actual shard counts depend on retention, compression, query load, node capacity, and recovery targets.
+创建匹配的物理索引前，先应用 `sql/elasticsearch/index_templates.json` 中的 Mid 和 Tail composable template。示例使用 `refresh_interval=30s`，Mid 配置 5 个 primary shard 和 1 个 replica，Tail 配置 2 个 primary shard 和 1 个 replica；mapping 仅包含 `module_id` 和 `doc_id` 两个 keyword 占位字段。投产前应替换为完整且一致的业务 mapping。建议以每个 primary shard 约 20 GB 为目标，并在达到 25 GB 前准备扩容；实际 shard 数还取决于数据保留周期、压缩率、查询负载、节点容量和恢复目标。
 
-Aliases are query-facing only. `sql/elasticsearch/alias_examples.json` shows a filtered alias for a shared Mid/Tail index, an alias for an independent Head index, and one alias spanning a bucketed Head family. For a shared alias, retain the exact `module_id` filter. Do not set aliases as Spark write targets.
+Alias 仅用于查询。`sql/elasticsearch/alias_examples.json` 展示了共享 Mid/Tail 索引的过滤 alias、独立 Head 索引的 alias，以及跨多个分桶 Head 索引的 alias。共享 alias 必须保留精确的 `module_id` 过滤条件，且不能作为 Spark 写入目标。
 
-To migrate a module, stop or fence its writers, take a rule-table snapshot, create and validate the destination index/template, reindex or dual-verify the module's documents, update the module's rule in a controlled reinitialization or trusted table restore workflow, then atomically adjust its read alias and resume writing. Verify counts and samples before deleting anything. The toolkit deliberately does not automate this: existing daily rules keep their original physical route, and no automatic migration, alias switch, index creation, deletion, or Elasticsearch rollback exists. Revert aliases and restore the trusted rule-table snapshot only with an operator-approved data recovery plan; overwriting the rule table alone cannot undo documents already indexed.
+迁移模块时，应先停止或隔离其写入器并保存规则表快照；创建并验证目标索引/template；reindex 或双写校验模块文档；通过受控 reinitialize 或可信表恢复流程更新模块规则；随后原子调整读取 alias 并恢复写入。删除任何内容前都必须核对数量和样本。本工具集有意不自动完成这些动作：已有 Daily 规则会保留原物理路由，不提供自动迁移、alias 切换、索引创建/删除或 Elasticsearch 回滚。只有在运维批准的数据恢复方案下才能恢复 alias 和可信规则表快照；仅覆盖规则表无法撤销已写入 Elasticsearch 的文档。
 
-## Verification
+## 验证
 
-Run the Maven suite where Maven/Spark dependencies are available, then run the portable shell/static checks:
+在 Maven/Spark 依赖可用的环境中运行 Maven 测试，然后执行可移植的 Shell/静态检查：
 
 ```bash
 mvn test
@@ -146,4 +146,4 @@ bash src/test/bash/assets_test.sh
 bash -n bin/module_index_planner.sh bin/spark2es_daily.sh bin/es_full_backfill.sh
 ```
 
-The template and alias examples are static requests only; tests parse every marked request body but never contact an Elasticsearch cluster.
+Template 和 alias 示例只是静态请求。测试会解析每个标记的请求体，但不会连接 Elasticsearch 集群。

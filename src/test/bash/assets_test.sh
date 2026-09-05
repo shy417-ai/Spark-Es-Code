@@ -83,9 +83,9 @@ for expected in \
   '--mid-index-count=8' \
   '--tail-index-count=4' \
   '--index-root=doc_meta' \
-  'CLI option > upper-case environment variable' \
-  'Runner controls are environment-only' \
-  'They are not CLI flags' \
+  '命令行选项 > 大写环境变量' \
+  'runner 控制项仅支持环境变量' \
+  '这些不是命令行参数' \
   'SPARK_SUBMIT=spark-submit' \
   'APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar' \
   'LOG_DIR=logs/es_backfill' \

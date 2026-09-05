@@ -1,30 +1,30 @@
-# Spark–ES Toolkit Implementation Plan
+# Spark–ES 工具集实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **供智能代理执行：** 必须使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 子技能，逐项实施本计划。各步骤使用复选框（`- [ ]`）语法跟踪状态。
 
-**Goal:** Build one Maven/Scala project that plans stable module-to-index rules with either the B greedy planner or C SQL planner, then routes daily and backfill Spark data safely to Elasticsearch 7.17.
+**目标：** 构建一个 Maven/Scala 项目，可使用 B 版贪心规划器或 C 版 SQL 规划器生成稳定的模块到索引规则，并将日增量及全量回填 Spark 数据安全地路由到 Elasticsearch 7.17。
 
-**Architecture:** Produce one JAR with two Spark entry points: `ModuleIndexPlanner` owns the `module_index_rule` state table and delegates new-module placement to a `Planner` strategy, while `Spark2Es` consumes a fixed rule snapshot and writes business/error rows through ES-Hadoop. Pure allocation and state-transition logic stays independent of Spark where practical; Spark adapters own table I/O, SQL execution, DataFrame routing, and connector calls.
+**架构：** 生成一个包含两个 Spark 入口的 JAR。`ModuleIndexPlanner` 管理 `module_index_rule` 状态表，并把新模块的分配委托给 `Planner` 策略；`Spark2Es` 消费固定的规则快照，通过 ES-Hadoop 写入业务数据和错误数据。在可行范围内，纯分配与状态转换逻辑不依赖 Spark；Spark 适配层负责表读写、SQL 执行、DataFrame 路由和连接器调用。
 
-**Tech Stack:** Scala 2.12, Apache Spark 3.x SQL/Hive, Maven, ScalaTest, Elasticsearch-Hadoop `elasticsearch-spark-30_2.12` 7.17.x, Bash.
+**技术栈：** Scala 2.12、Apache Spark 3.x SQL/Hive、Maven、ScalaTest、Elasticsearch-Hadoop `elasticsearch-spark-30_2.12` 7.17.x、Bash。
 
-**Spec:** `docs/superpowers/specs/2026-09-04-spark-es-toolkit-design.md`
+**设计说明：** `docs/superpowers/specs/2026-09-04-spark-es-toolkit-design.md`
 
-## Global Constraints
+## 全局约束
 
-- Build one Maven module and one deployable JAR.
-- Use package root `com.example.sparkes`.
-- Compile for Scala 2.12 and Spark 3.x.
-- Use Elasticsearch 7.17 and `elasticsearch-spark-30_2.12:7.17.x`.
-- Default planner is B (`greedy`); C (`sql`) is selectable with `--planner-type sql`.
-- B and C share rule schema, state-transition semantics, validation, and persistence.
-- Existing module routing fields never change automatically in daily mode.
-- `daily` requires `batch_id`; applying the same batch twice never increments counts twice.
-- Spark writes physical indexes with `{es_target_index}`, `_id=doc_id`, and `es.write.operation=index`.
-- Do not auto-create/delete production indexes, migrate modules, switch aliases, or store credentials.
-- Use TDD for every behavior-bearing task and commit each independently testable deliverable.
+- 只构建一个 Maven 模块和一个可部署 JAR。
+- 使用根包名 `com.example.sparkes`。
+- 面向 Scala 2.12 和 Spark 3.x 编译。
+- 使用 Elasticsearch 7.17 和 `elasticsearch-spark-30_2.12:7.17.x`。
+- 默认规划器为 B（`greedy`）；可通过 `--planner-type sql` 选择 C（`sql`）。
+- B 与 C 共用规则 schema、状态转换语义、校验和持久化逻辑。
+- Daily 模式绝不自动修改已有模块的路由字段。
+- `daily` 必须提供 `batch_id`；重复应用同一批次不得重复累计数量。
+- Spark 通过 `{es_target_index}` 写入物理索引，使用 `_id=doc_id` 和 `es.write.operation=index`。
+- 不自动创建/删除生产索引、迁移模块、切换 alias 或存储凭据。
+- 所有包含行为的任务都采用 TDD，每个可独立测试的交付物单独提交。
 
-## File Map
+## 文件结构说明
 
 ```text
 pom.xml                                           Maven build and dependency versions
@@ -68,26 +68,26 @@ README.md                                         Build, configuration, operatio
 
 ---
 
-### Task 1: Maven Foundation and Strict Configuration
+### 任务 1：Maven 基础与严格配置
 
-**Files:**
+**文件：**
 
-- Create: `pom.xml`
-- Create: `.gitignore`
-- Create: `conf/application-example.conf`
-- Create: `src/main/scala/com/example/sparkes/config/Cli.scala`
-- Create: `src/main/scala/com/example/sparkes/config/PlannerConfig.scala`
-- Create: `src/main/scala/com/example/sparkes/config/WriterConfig.scala`
-- Test: `src/test/scala/com/example/sparkes/config/CliSpec.scala`
+- 新建：`pom.xml`
+- 新建：`.gitignore`
+- 新建：`conf/application-example.conf`
+- 新建：`src/main/scala/com/example/sparkes/config/Cli.scala`
+- 新建：`src/main/scala/com/example/sparkes/config/PlannerConfig.scala`
+- 新建：`src/main/scala/com/example/sparkes/config/WriterConfig.scala`
+- 测试：`src/test/scala/com/example/sparkes/config/CliSpec.scala`
 
-**Interfaces:**
+**接口：**
 
-- Produces: `Cli.parse(args: Array[String]): Map[String,String]`.
-- Produces: `Cli.value(name, parsed, env, default): String` with CLI > environment > default precedence.
-- Produces: `PlannerConfig.from(args, env)` and `WriterConfig.from(args, env)`.
-- Later tasks consume the exact case-class fields defined here.
+- 产出：`Cli.parse(args: Array[String]): Map[String,String]`。
+- 产出：`Cli.value(name, parsed, env, default): String`，优先级为 CLI > 环境变量 > 默认值。
+- 产出：`PlannerConfig.from(args, env)` 和 `WriterConfig.from(args, env)`。
+- 后续任务直接使用此处定义的 case class 字段。
 
-- [ ] **Step 1: Write failing configuration tests**
+- [ ] **步骤 1：编写失败的配置测试**
 
 ```scala
 class CliSpec extends AnyFunSuite {
@@ -111,17 +111,17 @@ class CliSpec extends AnyFunSuite {
 }
 ```
 
-- [ ] **Step 2: Run the focused test and verify RED**
+- [ ] **步骤 2：运行定向测试并确认 RED**
 
-Run: `mvn -q -DwildcardSuites=com.example.sparkes.config.CliSpec test`
+运行：`mvn -q -DwildcardSuites=com.example.sparkes.config.CliSpec test`
 
-Expected: compilation fails because `Cli`, `PlannerConfig`, and `WriterConfig` do not exist.
+预期：由于 `Cli`、`PlannerConfig` 和 `WriterConfig` 尚不存在，编译失败。
 
-- [ ] **Step 3: Add the Maven build**
+- [ ] **步骤 3：添加 Maven 构建**
 
-Pin Java 8 bytecode, Scala `2.12.15`, Spark `3.3.2`, Elasticsearch-Hadoop `7.17.17`, and ScalaTest `3.2.18`; keep them as Maven properties so the deployment can change patch versions without editing dependency blocks. Mark Spark and ES-Hadoop dependencies `provided`; include ScalaTest and Spark SQL/Hive on the test classpath. Configure `scala-maven-plugin`, `scalatest-maven-plugin`, and `maven-shade-plugin`, with service-resource transformers and no bundled Spark/ES connector jars.
+固定 Java 8 字节码、Scala `2.12.15`、Spark `3.3.2`、Elasticsearch-Hadoop `7.17.17` 和 ScalaTest `3.2.18`；将版本保留为 Maven 属性，方便部署方无需修改依赖块即可调整补丁版本。将 Spark 和 ES-Hadoop 依赖标记为 `provided`；测试 classpath 包含 ScalaTest 和 Spark SQL/Hive。配置 `scala-maven-plugin`、`scalatest-maven-plugin` 和 `maven-shade-plugin`，添加 service resource transformer，不把 Spark/ES 连接器 JAR 打入包中。
 
-Use these artifact coordinates:
+使用以下 artifact 坐标：
 
 ```xml
 <dependency>
@@ -144,9 +144,9 @@ Use these artifact coordinates:
 </dependency>
 ```
 
-- [ ] **Step 4: Implement strict parsing and typed configs**
+- [ ] **步骤 4：实现严格解析和类型化配置**
 
-Define:
+定义：
 
 ```scala
 final case class PlannerConfig(
@@ -174,17 +174,17 @@ final case class WriterConfig(
 )
 ```
 
-Reject duplicate flags, missing values, unknown `mode`/`planner-type`, malformed booleans, invalid table identifiers, invalid batch IDs, non-positive partitions, and thresholds outside their domains. Redact values whose normalized names contain `password`, `secret`, or `token` before logging.
+拒绝重复参数、缺失值、未知 `mode`/`planner-type`、格式错误的布尔值、非法表标识符、非法批次 ID、非正分区数以及超出取值范围的阈值。记录日志前，对规范化名称中包含 `password`、`secret` 或 `token` 的参数值进行脱敏。
 
-- [ ] **Step 5: Add non-secret config and ignore rules**
+- [ ] **步骤 5：添加无密钥配置和忽略规则**
 
-Ignore `target/`, `.idea/`, `.vscode/`, `*.iml`, `logs/`, `*.log`, `.env`, and credential-named files. The example config must contain source/rule tables, Spark sizing, ES nodes/port/SSL/WAN/batch/timeout settings, but no username or password values.
+忽略 `target/`、`.idea/`、`.vscode/`、`*.iml`、`logs/`、`*.log`、`.env` 和以凭据命名的文件。示例配置必须包含源表/规则表、Spark 资源规格、ES 节点/端口/SSL/WAN/批次/超时设置，但不能包含用户名或密码值。
 
-- [ ] **Step 6: Run tests and commit**
+- [ ] **步骤 6：运行测试并提交**
 
-Run: `mvn -q -DwildcardSuites=com.example.sparkes.config.CliSpec test`
+运行：`mvn -q -DwildcardSuites=com.example.sparkes.config.CliSpec test`
 
-Expected: all configuration tests pass.
+预期：所有配置测试通过。
 
 ```bash
 git add pom.xml .gitignore conf src/main/scala/com/example/sparkes/config src/test/scala/com/example/sparkes/config
@@ -193,29 +193,29 @@ git commit -m "build: add Maven foundation and job configuration"
 
 ---
 
-### Task 2: Rule Models, Classification, Validation, and B Greedy Planner
+### 任务 2：规则模型、分类、校验与 B 版贪心规划器
 
-**Files:**
+**文件：**
 
-- Create: `src/main/scala/com/example/sparkes/model/IndexRule.scala`
-- Create: `src/main/scala/com/example/sparkes/model/ModuleStat.scala`
-- Create: `src/main/scala/com/example/sparkes/model/PlannerSettings.scala`
-- Create: `src/main/scala/com/example/sparkes/model/PlanningResult.scala`
-- Create: `src/main/scala/com/example/sparkes/planner/Planner.scala`
-- Create: `src/main/scala/com/example/sparkes/planner/RuleFactory.scala`
-- Create: `src/main/scala/com/example/sparkes/planner/GreedyPlanner.scala`
-- Create: `src/main/scala/com/example/sparkes/planner/RuleValidator.scala`
-- Test: `src/test/scala/com/example/sparkes/planner/GreedyPlannerSpec.scala`
-- Test: `src/test/scala/com/example/sparkes/planner/RuleValidatorSpec.scala`
+- 新建：`src/main/scala/com/example/sparkes/model/IndexRule.scala`
+- 新建：`src/main/scala/com/example/sparkes/model/ModuleStat.scala`
+- 新建：`src/main/scala/com/example/sparkes/model/PlannerSettings.scala`
+- 新建：`src/main/scala/com/example/sparkes/model/PlanningResult.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/Planner.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/RuleFactory.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/GreedyPlanner.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/RuleValidator.scala`
+- 测试：`src/test/scala/com/example/sparkes/planner/GreedyPlannerSpec.scala`
+- 测试：`src/test/scala/com/example/sparkes/planner/RuleValidatorSpec.scala`
 
-**Interfaces:**
+**接口：**
 
-- Produces: `Planner.allocate(newModules, existingRules, settings, now, batchId): Seq[IndexRule]`.
-- Produces: `RuleFactory.classify(docCount, settings): String`.
-- Produces: `RuleFactory.headRule(stat, settings, now, batchId): IndexRule`.
-- Produces: `RuleValidator.validate(rules): Unit`.
+- 产出：`Planner.allocate(newModules, existingRules, settings, now, batchId): Seq[IndexRule]`。
+- 产出：`RuleFactory.classify(docCount, settings): String`。
+- 产出：`RuleFactory.headRule(stat, settings, now, batchId): IndexRule`。
+- 产出：`RuleValidator.validate(rules): Unit`。
 
-- [ ] **Step 1: Write failing classification and greedy-allocation tests**
+- [ ] **步骤 1：编写失败的分类与贪心分配测试**
 
 ```scala
 test("classification honors exact boundaries") {
@@ -236,15 +236,15 @@ test("greedy planner places descending modules on least loaded indexes determini
 }
 ```
 
-Use test settings with small thresholds so the fixture modules exercise the intended tier without huge counts.
+测试使用较小阈值，使 fixture 模块无需巨大计数也能覆盖目标层级。
 
-- [ ] **Step 2: Run planner tests and verify RED**
+- [ ] **步骤 2：运行规划器测试并确认 RED**
 
-Run: `mvn -q -DwildcardSuites=com.example.sparkes.planner.GreedyPlannerSpec test`
+运行：`mvn -q -DwildcardSuites=com.example.sparkes.planner.GreedyPlannerSpec test`
 
-Expected: compilation fails because planner types do not exist.
+预期：由于规划器类型尚不存在，编译失败。
 
-- [ ] **Step 3: Implement immutable models and settings**
+- [ ] **步骤 3：实现不可变模型与设置**
 
 ```scala
 final case class ModuleStat(moduleId: String, docCount: Long)
@@ -273,29 +273,29 @@ final case class PlannerSettings(
 )
 ```
 
-Add `PlanningStatus` values `Applied` and `AlreadyApplied`, and `PlanningResult(rules, status)`.
+添加 `PlanningStatus` 的 `Applied`、`AlreadyApplied` 值，以及 `PlanningResult(rules, status)`。
 
-- [ ] **Step 4: Implement B allocation**
+- [ ] **步骤 4：实现 B 版分配**
 
-The planner first creates Head rules through `RuleFactory`. For each shared tier, seed a `TreeSet[(Long,String)]` with every configured physical index and its sum from existing rules. Sort new stats by `(-docCount, moduleId)`, remove the least-loaded `(load,index)`, assign the module, and reinsert `(load + docCount,index)`.
+规划器首先通过 `RuleFactory` 创建 Head 规则。对每个共享层级，以所有已配置物理索引及其已有规则总负载初始化 `TreeSet[(Long,String)]`。按 `(-docCount, moduleId)` 对新统计排序，取出负载最低的 `(load,index)`，分配模块后重新插入 `(load + docCount,index)`。
 
-For huge Head modules calculate:
+超大 Head 模块按以下方式计算：
 
 ```scala
 val bucketCount = math.max(2, math.ceil(stat.docCount.toDouble / settings.docsPerHeadBucket).toInt)
 ```
 
-Set `targetIndex` empty only for huge Head rules; set `indexPrefix` and `bucketCount > 1` instead.
+仅超大 Head 规则允许 `targetIndex` 为空；此时改为设置 `indexPrefix` 和 `bucketCount > 1`。
 
-- [ ] **Step 5: Write and implement validation tests**
+- [ ] **步骤 5：编写并实现校验测试**
 
-Test duplicate modules, invalid tier, negative counts, illegal uppercase index names, a normal rule without `targetIndex`, and a bucketed Head without `indexPrefix`. Implement `RuleValidator.validate` to aggregate all violations into one `IllegalArgumentException` message.
+测试重复模块、非法层级、负计数、含大写字符的非法索引名、缺少 `targetIndex` 的普通规则，以及缺少 `indexPrefix` 的分桶 Head。实现 `RuleValidator.validate`，把所有违规项汇总到一条 `IllegalArgumentException` 消息中。
 
-- [ ] **Step 6: Run tests and commit**
+- [ ] **步骤 6：运行测试并提交**
 
-Run: `mvn -q -DwildcardSuites='com.example.sparkes.planner.*Spec' test`
+运行：`mvn -q -DwildcardSuites='com.example.sparkes.planner.*Spec' test`
 
-Expected: planner and validator suites pass.
+预期：规划器和校验器测试套件通过。
 
 ```bash
 git add src/main/scala/com/example/sparkes/model src/main/scala/com/example/sparkes/planner src/test/scala/com/example/sparkes/planner
@@ -304,21 +304,21 @@ git commit -m "feat: add stable rule model and greedy planner"
 
 ---
 
-### Task 3: Init/Daily State Transitions and Batch Idempotency
+### 任务 3：Init/Daily 状态转换与批次幂等
 
-**Files:**
+**文件：**
 
-- Create: `src/main/scala/com/example/sparkes/planner/RuleStateService.scala`
-- Test: `src/test/scala/com/example/sparkes/planner/RuleStateServiceSpec.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/RuleStateService.scala`
+- 测试：`src/test/scala/com/example/sparkes/planner/RuleStateServiceSpec.scala`
 
-**Interfaces:**
+**接口：**
 
-- Consumes: `Planner.allocate`, `IndexRule`, `ModuleStat`, `PlanningResult`, and `RuleValidator` from Task 2.
-- Produces: `RuleStateService.plan(config, stats, existing, planner, settings, now): PlanningResult`.
+- 使用：任务 2 的 `Planner.allocate`、`IndexRule`、`ModuleStat`、`PlanningResult` 和 `RuleValidator`。
+- 产出：`RuleStateService.plan(config, stats, existing, planner, settings, now): PlanningResult`。
 
-- [ ] **Step 1: Write failing init/daily tests**
+- [ ] **步骤 1：编写失败的 init/daily 测试**
 
-Cover these exact cases:
+覆盖以下明确场景：
 
 ```scala
 test("init rejects a non-empty rule table without allow-reinitialize")
@@ -329,21 +329,21 @@ test("daily returns AlreadyApplied when every current module has the batch id")
 test("daily rejects partially applied current modules")
 ```
 
-For routing preservation, assert equality of `tier`, `targetIndex`, `indexPrefix`, `bucketCount`, `enabled`, and `createdAt`, while `docCount`, `lastBatchId`, and `updatedAt` change.
+验证路由保持时，断言 `tier`、`targetIndex`、`indexPrefix`、`bucketCount`、`enabled` 和 `createdAt` 相等，同时确认 `docCount`、`lastBatchId` 和 `updatedAt` 发生变化。
 
-- [ ] **Step 2: Run the suite and verify RED**
+- [ ] **步骤 2：运行测试套件并确认 RED**
 
-Run: `mvn -q -DwildcardSuites=com.example.sparkes.planner.RuleStateServiceSpec test`
+运行：`mvn -q -DwildcardSuites=com.example.sparkes.planner.RuleStateServiceSpec test`
 
-Expected: compilation fails because `RuleStateService` does not exist.
+预期：由于 `RuleStateService` 尚不存在，编译失败。
 
-- [ ] **Step 3: Implement init transitions**
+- [ ] **步骤 3：实现 init 转换**
 
-For `init`, reject existing rules unless `allowReinitialize` is true; reject blank module IDs and negative counts; pass all source stats to the selected planner; validate the complete output; return `Applied`.
+执行 `init` 时，除非 `allowReinitialize` 为 true，否则拒绝已有规则；拒绝空模块 ID 和负计数；将所有源统计交给选中的规划器；校验完整输出并返回 `Applied`。
 
-- [ ] **Step 4: Implement daily transitions**
+- [ ] **步骤 4：实现 daily 转换**
 
-Resolve `batchId` from the validated config. Inspect only source module IDs that already have a rule:
+从已校验配置中取得 `batchId`。只检查源数据中已经存在规则的模块 ID：
 
 ```scala
 val markers = matchedExisting.map(_.lastBatchId.contains(batchId))
@@ -352,13 +352,13 @@ else if (markers.exists(identity)) throw new IllegalStateException("partially ap
 else applyIncrementAndAllocateNew()
 ```
 
-When applying, add each incoming count to its existing rule and set its `lastBatchId`; allocate absent modules through the planner with the same batch ID; combine with untouched existing rules; validate the full result.
+应用批次时，将每个增量计数加入已有规则并设置其 `lastBatchId`；使用相同批次 ID 通过规划器分配尚无规则的模块；与未变化的已有规则合并并校验完整结果。
 
-- [ ] **Step 5: Run tests and commit**
+- [ ] **步骤 5：运行测试并提交**
 
-Run: `mvn -q -DwildcardSuites=com.example.sparkes.planner.RuleStateServiceSpec test`
+运行：`mvn -q -DwildcardSuites=com.example.sparkes.planner.RuleStateServiceSpec test`
 
-Expected: all six transition tests pass.
+预期：六个状态转换测试全部通过。
 
 ```bash
 git add src/main/scala/com/example/sparkes/planner/RuleStateService.scala src/test/scala/com/example/sparkes/planner/RuleStateServiceSpec.scala
@@ -367,23 +367,23 @@ git commit -m "feat: add idempotent init and daily rule transitions"
 
 ---
 
-### Task 4: C SQL Planner with Classpath and External SQL Loading
+### 任务 4：支持 Classpath 与外部 SQL 加载的 C 版 SQL 规划器
 
-**Files:**
+**文件：**
 
-- Create: `src/main/scala/com/example/sparkes/planner/SqlResourceLoader.scala`
-- Create: `src/main/scala/com/example/sparkes/planner/SqlPlanner.scala`
-- Create: `src/main/resources/sql/module-index-planner-c.sql`
-- Test: `src/test/resources/sql/custom-planner.sql`
-- Test: `src/test/scala/com/example/sparkes/planner/SqlPlannerSpec.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/SqlResourceLoader.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/SqlPlanner.scala`
+- 新建：`src/main/resources/sql/module-index-planner-c.sql`
+- 测试：`src/test/resources/sql/custom-planner.sql`
+- 测试：`src/test/scala/com/example/sparkes/planner/SqlPlannerSpec.scala`
 
-**Interfaces:**
+**接口：**
 
-- Consumes: the Task 2 `Planner` interface.
-- Produces: `SqlResourceLoader.load(spark, uri): String`.
-- Produces: `SqlPlanner(spark, sqlUri).allocate(...)` returning the same `Seq[IndexRule]` schema as B.
+- 使用：任务 2 的 `Planner` 接口。
+- 产出：`SqlResourceLoader.load(spark, uri): String`。
+- 产出：`SqlPlanner(spark, sqlUri).allocate(...)`，返回与 B 版相同 schema 的 `Seq[IndexRule]`。
 
-- [ ] **Step 1: Write failing SQL loader and allocation tests**
+- [ ] **步骤 1：编写失败的 SQL 加载与分配测试**
 
 ```scala
 test("loads bundled SQL when URI is absent")
@@ -392,21 +392,21 @@ test("round-robin SQL allocation is deterministic")
 test("rejects SQL output with a missing required column")
 ```
 
-Use a local Spark session and two configured Tail indexes. Assert modules sorted by `doc_count DESC, module_id ASC` map to `tail_000`, `tail_001`, `tail_000`.
+使用本地 Spark Session 和两个已配置的 Tail 索引。断言按 `doc_count DESC, module_id ASC` 排序后的模块依次映射到 `tail_000`、`tail_001`、`tail_000`。
 
-- [ ] **Step 2: Run the suite and verify RED**
+- [ ] **步骤 2：运行测试套件并确认 RED**
 
-Run: `mvn -q -DwildcardSuites=com.example.sparkes.planner.SqlPlannerSpec test`
+运行：`mvn -q -DwildcardSuites=com.example.sparkes.planner.SqlPlannerSpec test`
 
-Expected: compilation fails because SQL planner classes do not exist.
+预期：由于 SQL 规划器类尚不存在，编译失败。
 
-- [ ] **Step 3: Implement the SQL resource loader**
+- [ ] **步骤 3：实现 SQL 资源加载器**
 
-If `uri` is absent, read `/sql/module-index-planner-c.sql` through the class loader using UTF-8. For a provided URI, resolve it through Hadoop `Path.getFileSystem(spark.sparkContext.hadoopConfiguration)` and read UTF-8. Always close streams and reject an empty script.
+如果未提供 `uri`，通过 class loader 以 UTF-8 读取 `/sql/module-index-planner-c.sql`。如果提供 URI，则通过 Hadoop `Path.getFileSystem(spark.sparkContext.hadoopConfiguration)` 解析并以 UTF-8 读取。始终关闭输入流并拒绝空脚本。
 
-- [ ] **Step 4: Implement C SQL allocation**
+- [ ] **步骤 4：实现 C 版 SQL 分配**
 
-Register new shared-tier stats as `planner_new_modules`. Set only numeric and validated identifier substitutions. The bundled query must return:
+将新的共享层级统计注册为 `planner_new_modules`。只设置数值型以及通过校验的标识符替换参数。内置查询必须返回：
 
 ```sql
 WITH ranked AS (
@@ -422,13 +422,13 @@ SELECT module_id, doc_count, tier,
 FROM ranked
 ```
 
-Construct full `IndexRule` objects in Scala so timestamps, batch IDs, enabled state, and Head behavior remain shared with B. Validate the returned DataFrame has exactly the required names and compatible types before collecting it.
+在 Scala 中构造完整 `IndexRule` 对象，使时间戳、批次 ID、启用状态和 Head 行为与 B 版保持一致。收集结果前，校验返回的 DataFrame 是否严格包含要求的字段名和兼容类型。
 
-- [ ] **Step 5: Run B and C suites together and commit**
+- [ ] **步骤 5：同时运行 B/C 测试套件并提交**
 
-Run: `mvn -q -DwildcardSuites='com.example.sparkes.planner.GreedyPlannerSpec,com.example.sparkes.planner.SqlPlannerSpec,com.example.sparkes.planner.RuleStateServiceSpec' test`
+运行：`mvn -q -DwildcardSuites='com.example.sparkes.planner.GreedyPlannerSpec,com.example.sparkes.planner.SqlPlannerSpec,com.example.sparkes.planner.RuleStateServiceSpec' test`
 
-Expected: B, C, and state semantics pass together.
+预期：B、C 及状态语义测试全部通过。
 
 ```bash
 git add src/main/scala/com/example/sparkes/planner/SqlPlanner.scala src/main/scala/com/example/sparkes/planner/SqlResourceLoader.scala src/main/resources/sql src/test/resources/sql src/test/scala/com/example/sparkes/planner/SqlPlannerSpec.scala
@@ -437,24 +437,24 @@ git commit -m "feat: add SQL planner strategy and external query support"
 
 ---
 
-### Task 5: Spark Rule Repository and ModuleIndexPlanner Main
+### 任务 5：Spark 规则仓库与 ModuleIndexPlanner 主类
 
-**Files:**
+**文件：**
 
-- Create: `src/main/scala/com/example/sparkes/planner/RuleRepository.scala`
-- Create: `src/main/scala/com/example/sparkes/planner/ModuleIndexPlanner.scala`
-- Create: `sql/module_index_rule.sql`
-- Test: `src/test/scala/com/example/sparkes/planner/RuleRepositorySpec.scala`
-- Test: `src/test/scala/com/example/sparkes/planner/ModuleIndexPlannerSpec.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/RuleRepository.scala`
+- 新建：`src/main/scala/com/example/sparkes/planner/ModuleIndexPlanner.scala`
+- 新建：`sql/module_index_rule.sql`
+- 测试：`src/test/scala/com/example/sparkes/planner/RuleRepositorySpec.scala`
+- 测试：`src/test/scala/com/example/sparkes/planner/ModuleIndexPlannerSpec.scala`
 
-**Interfaces:**
+**接口：**
 
-- Produces: `RuleRepository.existsAndNonEmpty: Boolean`, `load(): Seq[IndexRule]`, and `overwrite(rules): Unit`.
-- Produces: `ModuleIndexPlanner.run(spark, config, env): PlanningResult` for testability; `main` creates/stops Spark.
+- 产出：`RuleRepository.existsAndNonEmpty: Boolean`、`load(): Seq[IndexRule]` 和 `overwrite(rules): Unit`。
+- 产出：便于测试的 `ModuleIndexPlanner.run(spark, config, env): PlanningResult`；`main` 负责创建/停止 Spark。
 
-- [ ] **Step 1: Write failing local-Spark integration tests**
+- [ ] **步骤 1：编写失败的本地 Spark 集成测试**
 
-Create temporary Hive tables and test:
+创建临时 Hive 表并测试：
 
 ```scala
 test("repository round-trips every module_index_rule field")
@@ -464,26 +464,26 @@ test("already-applied daily does not overwrite the table")
 test("failed validation leaves the previous table readable")
 ```
 
-- [ ] **Step 2: Run integration tests and verify RED**
+- [ ] **步骤 2：运行集成测试并确认 RED**
 
-Run: `mvn -q -DwildcardSuites='com.example.sparkes.planner.RuleRepositorySpec,com.example.sparkes.planner.ModuleIndexPlannerSpec' test`
+运行：`mvn -q -DwildcardSuites='com.example.sparkes.planner.RuleRepositorySpec,com.example.sparkes.planner.ModuleIndexPlannerSpec' test`
 
-Expected: compilation fails because repository and main class do not exist.
+预期：由于仓库类和主类尚不存在，编译失败。
 
-- [ ] **Step 3: Implement repository schema conversion**
+- [ ] **步骤 3：实现仓库 schema 转换**
 
-Read/write columns in this exact order:
+严格按以下顺序读写字段：
 
 ```text
 module_id,tier,target_index,index_prefix,bucket_count,doc_count,
 last_batch_id,enabled,created_at,updated_at
 ```
 
-Before overwrite, materialize and validate the complete rule sequence, then use DataFrame `SaveMode.Overwrite` with the destination table. Do not claim catalog-level atomic replacement: validation failures occur before the write, while storage/catalog failures are surfaced and require restoring the table from the platform's trusted snapshot or backup.
+覆盖写入前，先物化并校验完整规则序列，再对目标表使用 DataFrame `SaveMode.Overwrite`。不得宣称 catalog 级原子替换：校验失败发生在写入前；存储/catalog 故障会直接抛出，需从平台可信快照或备份恢复规则表。
 
-- [ ] **Step 4: Implement the planner entry point**
+- [ ] **步骤 4：实现规划器入口**
 
-Read `sourceTable`, apply the validated optional filter, and compute:
+读取 `sourceTable`，应用已校验的可选过滤条件，并计算：
 
 ```scala
 source.filter(col("module_id").isNotNull)
@@ -491,17 +491,17 @@ source.filter(col("module_id").isNotNull)
   .agg(count(lit(1)).as("doc_count"))
 ```
 
-Select `GreedyPlanner` or `SqlPlanner`, call `RuleStateService`, and overwrite only when status is `Applied`. Log counts by tier and target index without logging secrets.
+选择 `GreedyPlanner` 或 `SqlPlanner`，调用 `RuleStateService`，且仅当状态为 `Applied` 时覆盖写入。按层级和目标索引记录数量，不记录密钥。
 
-- [ ] **Step 5: Add rule-table DDL**
+- [ ] **步骤 5：添加规则表 DDL**
 
-Provide a Hive-compatible `CREATE TABLE IF NOT EXISTS` statement with the exact ten fields and comments. Do not add version/history tables.
+提供兼容 Hive 的 `CREATE TABLE IF NOT EXISTS` 语句，包含严格规定的十个字段和注释。不要添加版本表或历史表。
 
-- [ ] **Step 6: Run integration tests and commit**
+- [ ] **步骤 6：运行集成测试并提交**
 
-Run: `mvn -q -DwildcardSuites='com.example.sparkes.planner.RuleRepositorySpec,com.example.sparkes.planner.ModuleIndexPlannerSpec' test`
+运行：`mvn -q -DwildcardSuites='com.example.sparkes.planner.RuleRepositorySpec,com.example.sparkes.planner.ModuleIndexPlannerSpec' test`
 
-Expected: all repository and entry-point tests pass.
+预期：仓库和入口测试全部通过。
 
 ```bash
 git add src/main/scala/com/example/sparkes/planner/RuleRepository.scala src/main/scala/com/example/sparkes/planner/ModuleIndexPlanner.scala sql/module_index_rule.sql src/test/scala/com/example/sparkes/planner
@@ -510,24 +510,24 @@ git commit -m "feat: add Spark rule planning job"
 
 ---
 
-### Task 6: Spark2Es Routing, Error Split, and Dynamic ES Writing
+### 任务 6：Spark2Es 路由、错误分流与动态 ES 写入
 
-**Files:**
+**文件：**
 
-- Create: `src/main/scala/com/example/sparkes/writer/BackfillRange.scala`
-- Create: `src/main/scala/com/example/sparkes/writer/RouteResolver.scala`
-- Create: `src/main/scala/com/example/sparkes/writer/Spark2Es.scala`
-- Test: `src/test/scala/com/example/sparkes/writer/BackfillRangeSpec.scala`
-- Test: `src/test/scala/com/example/sparkes/writer/RouteResolverSpec.scala`
-- Test: `src/test/scala/com/example/sparkes/writer/Spark2EsSpec.scala`
+- 新建：`src/main/scala/com/example/sparkes/writer/BackfillRange.scala`
+- 新建：`src/main/scala/com/example/sparkes/writer/RouteResolver.scala`
+- 新建：`src/main/scala/com/example/sparkes/writer/Spark2Es.scala`
+- 测试：`src/test/scala/com/example/sparkes/writer/BackfillRangeSpec.scala`
+- 测试：`src/test/scala/com/example/sparkes/writer/RouteResolverSpec.scala`
+- 测试：`src/test/scala/com/example/sparkes/writer/Spark2EsSpec.scala`
 
-**Interfaces:**
+**接口：**
 
-- Produces: `BackfillRange.forBatch(batchId): BackfillRange(start,end)`.
-- Produces: `RouteResolver.resolve(source, rules, batchLabel): RoutedData(businessRows,errorRows)`.
-- Produces: `Spark2Es.run(spark, config): WriteSummary`; ES side effects are behind `EsSink` so tests use a recording sink.
+- 产出：`BackfillRange.forBatch(batchId): BackfillRange(start,end)`。
+- 产出：`RouteResolver.resolve(source, rules, batchLabel): RoutedData(businessRows,errorRows)`。
+- 产出：`Spark2Es.run(spark, config): WriteSummary`；ES 副作用封装在 `EsSink` 后面，因此测试可使用记录型 sink。
 
-- [ ] **Step 1: Write failing Hash range tests**
+- [ ] **步骤 1：编写失败的 Hash 范围测试**
 
 ```scala
 assert(BackfillRange.forBatch(0) == BackfillRange("0000", "01ff"))
@@ -536,43 +536,43 @@ assert(BackfillRange.forBatch(127) == BackfillRange("fe00", "ffff"))
 intercept[IllegalArgumentException](BackfillRange.forBatch(128))
 ```
 
-- [ ] **Step 2: Write failing routing tests**
+- [ ] **步骤 2：编写失败的路由测试**
 
-Use a local DataFrame to cover:
+使用本地 DataFrame 覆盖：
 
-- Mid/Tail and normal Head use `target_index`.
-- Huge Head uses `pmod(xxhash64(doc_id), bucket_count)` and a zero-padded three-digit suffix.
-- Missing/disabled/invalid rules become error rows.
-- Blank `doc_id` becomes an error row.
-- Valid business rows retain `es_target_index` until connector invocation.
+- Mid/Tail 和普通 Head 使用 `target_index`。
+- 超大 Head 使用 `pmod(xxhash64(doc_id), bucket_count)` 和补零后的三位后缀。
+- 缺失、禁用或无效规则生成错误数据行。
+- 空白 `doc_id` 生成错误数据行。
+- 有效业务数据行在连接器调用前一直保留 `es_target_index`。
 
-- [ ] **Step 3: Run writer suites and verify RED**
+- [ ] **步骤 3：运行写入器测试套件并确认 RED**
 
-Run: `mvn -q -DwildcardSuites='com.example.sparkes.writer.*Spec' test`
+运行：`mvn -q -DwildcardSuites='com.example.sparkes.writer.*Spec' test`
 
-Expected: compilation fails because writer classes do not exist.
+预期：由于写入器类尚不存在，编译失败。
 
-- [ ] **Step 4: Implement backfill filtering and routing**
+- [ ] **步骤 4：实现回填过滤和路由**
 
-Apply the batch predicate before the broadcast join:
+在 broadcast join 之前应用批次条件：
 
 ```scala
 substring(md5(col("doc_id").cast("string")), 1, 4)
   .between(lit(range.start), lit(range.end))
 ```
 
-Broadcast enabled rules, preserve original source columns, compute the physical target, and add `error_reason`, `job_batch_id`, and `error_at` only to error rows.
+广播已启用规则，保留源数据原始字段并计算物理目标；只对错误数据行添加 `error_reason`、`job_batch_id` 和 `error_at`。
 
-- [ ] **Step 5: Implement threshold evaluation and ES sinks**
+- [ ] **步骤 5：实现阈值判断与 ES sink**
 
-Count total/errors before writing. Fail before any sink call when:
+写入前统计总数和错误数。满足以下条件时，在调用任何 sink 前失败：
 
 ```scala
 errorCount > config.errorCountThreshold ||
 (totalCount > 0 && errorCount.toDouble / totalCount > config.errorRatioThreshold)
 ```
 
-In Dry Run, write nothing and return per-index/error aggregates. Otherwise write error rows to the fixed error index and business rows through:
+Dry Run 不执行写入，只返回按索引/错误汇总的结果。非 Dry Run 时，将错误数据行写入固定错误索引，并通过以下方式写入业务数据：
 
 ```scala
 businessRows
@@ -584,13 +584,13 @@ businessRows
   ))
 ```
 
-Reject user-supplied ES options that attempt to override those three fixed safety settings.
+拒绝任何试图覆盖上述三个固定安全设置的用户 ES 选项。
 
-- [ ] **Step 6: Run writer tests and commit**
+- [ ] **步骤 6：运行写入器测试并提交**
 
-Run: `mvn -q -DwildcardSuites='com.example.sparkes.writer.*Spec' test`
+运行：`mvn -q -DwildcardSuites='com.example.sparkes.writer.*Spec' test`
 
-Expected: all Hash, routing, threshold, Dry Run, and recording-sink assertions pass.
+预期：Hash、路由、阈值、Dry Run 和记录型 sink 的所有断言通过。
 
 ```bash
 git add src/main/scala/com/example/sparkes/writer src/test/scala/com/example/sparkes/writer
@@ -599,23 +599,23 @@ git commit -m "feat: add validated dynamic Elasticsearch writer"
 
 ---
 
-### Task 7: Spark Submit Wrappers and Sequential Backfill Retry
+### 任务 7：Spark Submit 包装脚本与顺序回填重试
 
-**Files:**
+**文件：**
 
-- Create: `bin/module_index_planner.sh`
-- Create: `bin/spark2es_daily.sh`
-- Create: `bin/es_full_backfill.sh`
-- Create: `src/test/bash/es_full_backfill_test.sh`
+- 新建：`bin/module_index_planner.sh`
+- 新建：`bin/spark2es_daily.sh`
+- 新建：`bin/es_full_backfill.sh`
+- 新建：`src/test/bash/es_full_backfill_test.sh`
 
-**Interfaces:**
+**接口：**
 
-- Consumes: Task 5 and Task 6 main class names and flags.
-- Produces: executable scripts with CLI > environment > default precedence.
+- 使用：任务 5 和任务 6 的主类名称与参数。
+- 产出：遵循 CLI > 环境变量 > 默认值优先级的可执行脚本。
 
-- [ ] **Step 1: Write the fake spark-submit test harness**
+- [ ] **步骤 1：编写假 spark-submit 测试工具**
 
-The test must create a temporary fake executable that appends received arguments to a log and exits nonzero for IDs listed in `FAIL_BATCHES`. Assert:
+测试必须创建一个临时假可执行文件，将接收的参数追加到日志，并对 `FAIL_BATCHES` 中列出的 ID 以非零状态退出。断言：
 
 ```text
 no --batch-id       => first pass contains exactly 0..127
@@ -625,23 +625,23 @@ retry still fails   => script exits nonzero and prints final failed IDs
 CLI value           => overrides matching environment value
 ```
 
-- [ ] **Step 2: Run the shell test and verify RED**
+- [ ] **步骤 2：运行 Shell 测试并确认 RED**
 
-Run: `bash src/test/bash/es_full_backfill_test.sh`
+运行：`bash src/test/bash/es_full_backfill_test.sh`
 
-Expected: failure because `bin/es_full_backfill.sh` does not exist.
+预期：由于 `bin/es_full_backfill.sh` 尚不存在而失败。
 
-- [ ] **Step 3: Implement common wrapper behavior**
+- [ ] **步骤 3：实现包装脚本通用行为**
 
-Use Bash arrays for `spark-submit` arguments, quote every expansion, reject unknown flags, validate numeric values, create log directories safely, and never use `eval`. Defaults must be visible in `--help` output.
+使用 Bash 数组保存 `spark-submit` 参数，对所有变量展开加引号，拒绝未知参数，校验数值，安全创建日志目录，绝不使用 `eval`。`--help` 输出必须展示默认值。
 
-- [ ] **Step 4: Implement sequential backfill and one retry pass**
+- [ ] **步骤 4：实现顺序回填和一次重试**
 
-Use one first-pass loop and one retry loop. Store failed IDs in an array, keep separate `batch-<id>-attempt-<n>.log` files, and stream output with `tee` while preserving the Spark exit status through `PIPESTATUS[0]`. Return zero only when every requested batch succeeds after at most one retry.
+使用一个首轮循环和一个重试循环。将失败 ID 保存在数组中，为每次尝试保留独立的 `batch-<id>-attempt-<n>.log`，通过 `tee` 实时输出，并用 `PIPESTATUS[0]` 保留 Spark 退出状态。只有所有请求批次在最多一次重试后成功时才返回零。
 
-- [ ] **Step 5: Run syntax/tests and commit**
+- [ ] **步骤 5：运行语法检查/测试并提交**
 
-Run:
+运行：
 
 ```bash
 bash -n bin/module_index_planner.sh
@@ -650,7 +650,7 @@ bash -n bin/es_full_backfill.sh
 bash src/test/bash/es_full_backfill_test.sh
 ```
 
-Expected: syntax checks and all fake-submit scenarios pass.
+预期：语法检查和所有假 submit 场景均通过。
 
 ```bash
 git add bin src/test/bash
@@ -659,43 +659,43 @@ git commit -m "feat: add planner daily and backfill runners"
 
 ---
 
-### Task 8: Elasticsearch Examples and Operations Documentation
+### 任务 8：Elasticsearch 示例与运维文档
 
-**Files:**
+**文件：**
 
-- Create: `sql/elasticsearch/index_templates.json`
-- Create: `sql/elasticsearch/alias_examples.json`
-- Create: `README.md`
-- Test: `src/test/bash/assets_test.sh`
+- 新建：`sql/elasticsearch/index_templates.json`
+- 新建：`sql/elasticsearch/alias_examples.json`
+- 新建：`README.md`
+- 测试：`src/test/bash/assets_test.sh`
 
-**Interfaces:**
+**接口：**
 
-- Consumes: every public CLI and default established in Tasks 1–7.
-- Produces: copyable ES 7.17 requests and end-to-end operator instructions.
+- 使用：任务 1–7 确立的所有公开 CLI 和默认值。
+- 产出：可复制的 ES 7.17 请求和端到端运维说明。
 
-- [ ] **Step 1: Write failing asset checks**
+- [ ] **步骤 1：编写失败的资源检查**
 
-The test must parse every JSON request body with an available JSON parser, assert Mid has 5 primary shards and Tail has 2, assert both have one replica, and check README contains commands for `init`, `daily`, `greedy`, `sql`, Dry Run, one backfill batch, all 128 batches, and Maven tests.
+测试必须使用可用的 JSON 解析器解析每个 JSON 请求体，断言 Mid 有 5 个 primary shard、Tail 有 2 个，两者均有 1 个 replica，并检查 README 是否包含 `init`、`daily`、`greedy`、`sql`、Dry Run、单批回填、全部 128 批和 Maven 测试命令。
 
-- [ ] **Step 2: Run asset checks and verify RED**
+- [ ] **步骤 2：运行资源检查并确认 RED**
 
-Run: `bash src/test/bash/assets_test.sh`
+运行：`bash src/test/bash/assets_test.sh`
 
-Expected: failure because the JSON and README files do not exist.
+预期：由于 JSON 和 README 文件尚不存在而失败。
 
-- [ ] **Step 3: Add ES 7.17 request examples**
+- [ ] **步骤 3：添加 ES 7.17 请求示例**
 
-Add composable templates for `doc_meta_mid_*` and `doc_meta_tail_*`, both with `refresh_interval=30s` and placeholder business mappings limited to `module_id`/`doc_id` keyword examples. Add alias actions for a filtered shared index, an independent Head index, and a multi-index huge Head alias. Label every endpoint and body so the file can be pasted into Kibana Dev Tools without automatic execution.
+为 `doc_meta_mid_*` 和 `doc_meta_tail_*` 添加 composable template，两者均设置 `refresh_interval=30s`，业务 mapping 占位字段只包含 `module_id`/`doc_id` keyword 示例。添加以下 alias 操作：带过滤条件的共享索引、独立 Head 索引，以及覆盖多个索引的超大 Head alias。为每个端点和请求体添加标记，使文件可粘贴到 Kibana Dev Tools 中，并且不会自动执行。
 
-- [ ] **Step 4: Write README operations guide**
+- [ ] **步骤 4：编写 README 运维指南**
 
-Document architecture, rule schema, configuration precedence, build artifact, exact main classes, planner B/C trade-offs, init/daily commands, external SQL URI, Dry Run, daily writing, source Hash partition warning, full/single-batch backfill, failure logs, error thresholds, alias workflow, module migration procedure, shard sizing, credential injection, tests, and rollback limitations.
+记录架构、规则 schema、配置优先级、构建产物、精确主类、B/C 规划器取舍、init/daily 命令、外部 SQL URI、Dry Run、日常写入、源数据 Hash 分区警告、全量/单批回填、失败日志、错误阈值、alias 流程、模块迁移步骤、shard 规格、凭据注入、测试和回滚限制。
 
-- [ ] **Step 5: Run asset tests and commit**
+- [ ] **步骤 5：运行资源测试并提交**
 
-Run: `bash src/test/bash/assets_test.sh`
+运行：`bash src/test/bash/assets_test.sh`
 
-Expected: all JSON/default/README assertions pass.
+预期：所有 JSON、默认值和 README 断言通过。
 
 ```bash
 git add sql/elasticsearch README.md src/test/bash/assets_test.sh
@@ -704,20 +704,20 @@ git commit -m "docs: add Elasticsearch assets and operations guide"
 
 ---
 
-### Task 9: Full Verification and Release-Ready Git State
+### 任务 9：完整验证与可发布 Git 状态
 
-**Files:**
+**文件：**
 
-- Modify only files implicated by verification failures.
+- 只修改验证失败直接涉及的文件。
 
-**Interfaces:**
+**接口：**
 
-- Consumes: all prior tasks.
-- Produces: a clean, tested repository with no untracked build or secret artifacts.
+- 使用：此前所有任务的产出。
+- 产出：干净、经过测试，且不存在未跟踪构建产物或密钥文件的仓库。
 
-- [ ] **Step 1: Run all available automated verification**
+- [ ] **步骤 1：运行所有可用的自动验证**
 
-Run:
+运行：
 
 ```bash
 mvn clean test
@@ -726,11 +726,11 @@ bash src/test/bash/assets_test.sh
 bash -n bin/module_index_planner.sh bin/spark2es_daily.sh bin/es_full_backfill.sh
 ```
 
-Expected: every available command exits 0. If Maven is unavailable, record the exact missing executable and still run all Bash/static checks.
+预期：所有可用命令均以 0 退出。如果 Maven 不可用，记录缺失的具体可执行文件，并继续运行全部 Bash/静态检查。
 
-- [ ] **Step 2: Inspect build and dependency metadata**
+- [ ] **步骤 2：检查构建和依赖元数据**
 
-Run:
+运行：
 
 ```bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
@@ -738,11 +738,11 @@ mvn -q dependency:tree
 jar tf target/spark-es-toolkit-*-shaded.jar
 ```
 
-Expected: the shaded JAR contains project classes/resources, excludes Spark and ES-Hadoop implementation classes, and exposes the C planner SQL resource.
+预期：shaded JAR 包含项目类/资源，不包含 Spark 和 ES-Hadoop 实现类，并包含 C 规划器 SQL 资源。
 
-- [ ] **Step 3: Run repository hygiene checks**
+- [ ] **步骤 3：运行仓库卫生检查**
 
-Run:
+运行：
 
 ```bash
 git diff --check
@@ -751,20 +751,20 @@ git log --oneline --decorate -10
 rg -n -i '(password|secret|token)\s*[=:]\s*[^$<{[:space:]]+' --glob '!docs/superpowers/**' .
 ```
 
-Expected: no whitespace errors, no credentials, no unexpected untracked files, and a readable sequence of focused commits.
+预期：无空白字符错误、无凭据、无异常未跟踪文件，提交记录清晰且每个提交范围集中。
 
-- [ ] **Step 4: Commit only verification fixes if required**
+- [ ] **步骤 4：仅在需要时提交验证修复**
 
-If verification required source changes, rerun the failing command plus the full relevant suite, then commit only those fixes:
+如果验证要求修改源码，重新运行失败命令及完整相关测试套件，然后只提交这些修复：
 
-Stage only the concrete paths reported by `git status --short`, chosen from `pom.xml`, `bin/`, `conf/`, `sql/`, `src/main/`, `src/test/`, and `README.md`, then commit:
+只暂存 `git status --short` 报告的具体路径，范围限于 `pom.xml`、`bin/`、`conf/`、`sql/`、`src/main/`、`src/test/` 和 `README.md`，随后提交：
 
 ```bash
 git commit -m "fix: resolve final verification findings"
 ```
 
-If no files changed, do not create an empty commit.
+如果没有文件变化，不要创建空提交。
 
-- [ ] **Step 5: Prepare the completion report**
+- [ ] **步骤 5：准备完成报告**
 
-Report the project path, major entry points, exact test commands/results, Maven artifact path when built, Git commit range, and any verification that could not run in the local environment. Do not claim Spark-cluster or Elasticsearch-cluster validation unless those systems were actually exercised.
+报告项目路径、主要入口、准确的测试命令/结果、构建后的 Maven 产物路径、Git 提交范围，以及本地环境中无法执行的验证。除非实际使用过相关系统，否则不要宣称已完成 Spark 集群或 Elasticsearch 集群验证。
