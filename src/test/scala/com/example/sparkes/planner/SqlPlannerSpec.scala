@@ -51,7 +51,7 @@ class SqlPlannerSpec extends AnyFunSuite with BeforeAndAfterAll {
     assert(sql.contains("SELECT module_id, doc_count, tier"))
   }
 
-  test("round-robin SQL allocation is deterministic") {
+  test("Plan C chooses the least-loaded bucket and breaks load ties by bucket number") {
     val stats = Seq(ModuleStat("b", 60L), ModuleStat("a", 60L), ModuleStat("c", 40L))
     val rules = new SqlPlanner(spark).allocate(stats, Seq.empty, settings, instant, Some("d1"))
 
@@ -61,6 +61,10 @@ class SqlPlannerSpec extends AnyFunSuite with BeforeAndAfterAll {
       "c" -> "doc_meta_tail_000"
     ))
     assert(rules.forall(rule => rule.lastBatchId.contains("d1") && rule.enabled))
+
+    val uneven = Seq(ModuleStat("a", 90L), ModuleStat("b", 80L), ModuleStat("c", 70L))
+    val allocated = new SqlPlanner(spark).allocate(uneven, Seq.empty, settings, instant, None)
+    assert(allocated.find(_.moduleId == "c").exists(_.targetIndex == "doc_meta_tail_001"))
   }
 
   test("rejects SQL output with a missing required column") {

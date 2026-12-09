@@ -74,7 +74,9 @@ Daily 会保留每个已有模块的层级和物理路由，只把本批次观�
 
 规则表含 `bucket_no` 时按旧版表结构读写。已有索引名、桶数和开关沿用历史值，新的 MID/TAIL 规则继续使用两位尾号。旧 Plan C Daily 表如果缺少 `last_batch_id`，先确定可靠的增量处理进度，再为表增加 STRING 类型的批次字段。字段保存每个模块最后一次累计的批次，跨后续日期补跑更早的规则累计应先核对快照。写入器可以直接读旧 Plan C 的路由字段。
 
-`greedy`（B）按新 Mid/Tail 模块的文档数降序排列，并逐个放入当前负载最低的共享索引。它会考虑既有负载，因此是稳定的生产选择。`sql`（C）采用确定性的排名取模分配，适合对照和验证，但对新模块只提供近似均衡，而不是考虑现有负载的贪心结果。
+`greedy`（B）按新 MID/TAIL 模块的文档数降序排列，逐个放入当前负载最低的共享索引。它会计算已有规则的负载。云端最后的单表 Plan B 可以用 `com.example.esplanner.ModuleIndexPlannerB` 提交，`com.example.es.ModuleIndexPlannerB` 调用同一份实现。该入口支持 `--mode init|daily`、`--source-table`、`--rule-table`、`--batch-id`、`--mid-buckets` 和 `--tail-buckets`。INIT 可创建旧版规则表，DAILY 按模块检查本批次是否已累计，保留原路由和启用状态。
+
+`sql`（C）的默认查询采用云端最后全量 SQL 的 LPT 贪心算法。共享模块按文档数降序分配到当前累计负载最小的桶，负载相同时按桶号选取。它从零统计本次输入的共享模块负载。
 
 C 规划器可以使用内置 SQL，也可以指向返回规定规划 schema 的本地或 Hadoop 文件系统 URI。外部 SQL 只负责分配查询，不具备写规则表的权限：
 
@@ -86,6 +88,8 @@ bin/module_index_planner.sh --mode init --planner-type sql \
 ```
 
 需要复现聊天中 Daily SQL 的蛇形分配时，把 `sql/module_index_shared_snake.sql` 放到 Spark driver 可访问的位置，再通过 `--planner-type sql --planner-sql <URI>` 使用。该文件只计算新增共享模块的目标索引，规则累计和写回由同一个规划器处理。
+
+`sql/module_index_planner_C.sql` 和 `sql/module_index_planner_C_daily.sql` 分别保留云端全量和 Daily SQL。全量脚本会重算并覆盖当前数据库的 `module_index_rule`。Daily 脚本按蛇形分配新增模块，同一增量重复执行会重复累计。独立验证这两个脚本时使用隔离数据库和旧版规则表结构。
 
 ## 日常写入与错误策略
 

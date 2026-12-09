@@ -1,6 +1,7 @@
 package com.example.sparkes.planner
 
 import java.sql.Timestamp
+import java.util.Locale
 
 import com.example.sparkes.model.{IndexRule, ModuleStat, PlannerSettings}
 import org.apache.spark.sql.{DataFrame, Row, SparkSession}
@@ -23,7 +24,10 @@ final class SqlPlanner(spark: SparkSession, sqlUri: Option[String] = None) exten
     batchId: Option[String]
   ): Seq[IndexRule] = {
     val (headStats, sharedStats) = newModules.partition(stat => RuleFactory.classify(stat.docCount, settings) == "HEAD")
-    val headRules = headStats.sortBy(stat => (-stat.docCount, stat.moduleId)).map(RuleFactory.headRule(_, settings, now, batchId))
+    val headRules = headStats.sortBy(stat => (-stat.docCount, stat.moduleId)).map { stat =>
+      val indexModuleId = stat.moduleId.replaceAll("[^a-zA-Z0-9_-]", "_").toLowerCase(Locale.ROOT)
+      RuleFactory.headRule(stat.copy(moduleId = indexModuleId), settings, now, batchId).copy(moduleId = stat.moduleId)
+    }
 
     if (sharedStats.isEmpty) headRules
     else {
