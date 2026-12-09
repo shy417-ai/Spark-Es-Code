@@ -5,7 +5,7 @@ WITH ranked AS (
 )
 SELECT module_id, doc_count, tier,
        CASE tier
-         WHEN 'MID' THEN format_string('%s_mid_%03d', '${index_root}', pmod(rn, ${mid_index_count}))
-         WHEN 'TAIL' THEN format_string('%s_tail_%03d', '${index_root}', pmod(rn, ${tail_index_count}))
+         WHEN 'MID' THEN format_string('%s_mid_%0${shared_index_digits}d', '${index_root}', pmod(rn, ${mid_index_count}))
+         WHEN 'TAIL' THEN format_string('%s_tail_%0${shared_index_digits}d', '${index_root}', pmod(rn, ${tail_index_count}))
        END AS target_index
 FROM ranked

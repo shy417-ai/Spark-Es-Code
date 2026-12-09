@@ -1,0 +1,157 @@
+### ============================================================================
+### Elasticsearch 7.17 非结构化元数据生产索引模板
+### 规划：Head=6 primary，Mid=6 primary，Tail=2 primary，Replica=2
+### 注意：Index Template 只影响新建索引，不会修改已有索引。
+### ============================================================================
+
+
+### ----------------------------------------------------------------------------
+### 1. 公共 Component Template
+### ----------------------------------------------------------------------------
+### 生产发布前：请将旧索引中已经验证过的完整 properties 合并到 mappings.properties。
+### 当前只固定路由、过滤和幂等写入所依赖的 doc_id/module_id 字段。
+
+PUT /_component_template/doc_meta_common_v1
+{
+  "version": 1,
+  "_meta": {
+    "description": "Common settings and required mappings for document metadata indexes",
+    "elasticsearch_version": "7.17",
+    "owner": "data-platform"
+  },
+  "template": {
+    "settings": {
+      "number_of_replicas": 2,
+      "refresh_interval": "30s",
+      "mapping.total_fields.limit": 1000
+    },
+    "mappings": {
+      "dynamic": true,
+      "properties": {
+        "doc_id": {
+          "type": "keyword"
+        },
+        "module_id": {
+          "type": "keyword"
+        }
+      }
+    }
+  }
+}
+
+
+### ----------------------------------------------------------------------------
+### 2. Head Index Template：每个物理索引约 5 亿文档
+### ----------------------------------------------------------------------------
+
+PUT /_index_template/doc_meta_head_template_v1
+{
+  "version": 1,
+  "index_patterns": [
+    "doc_meta_head_*"
+  ],
+  "priority": 300,
+  "composed_of": [
+    "doc_meta_common_v1"
+  ],
+  "_meta": {
+    "tier": "HEAD",
+    "primary_shards": 6,
+    "replicas": 2,
+    "planned_max_docs_per_index": 500000000
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 6
+    }
+  }
+}
+
+
+### ----------------------------------------------------------------------------
+### 3. Mid Index Template：共享索引，每个物理索引不超过约 5 亿文档
+### ----------------------------------------------------------------------------
+
+PUT /_index_template/doc_meta_mid_template_v1
+{
+  "version": 1,
+  "index_patterns": [
+    "doc_meta_mid_*"
+  ],
+  "priority": 200,
+  "composed_of": [
+    "doc_meta_common_v1"
+  ],
+  "_meta": {
+    "tier": "MID",
+    "primary_shards": 6,
+    "replicas": 2,
+    "planned_max_docs_per_index": 500000000
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 6
+    }
+  }
+}
+
+
+### ----------------------------------------------------------------------------
+### 4. Tail Index Template：共享索引，每个物理索引不超过约 2 亿文档
+### ----------------------------------------------------------------------------
+
+PUT /_index_template/doc_meta_tail_template_v1
+{
+  "version": 1,
+  "index_patterns": [
+    "doc_meta_tail_*"
+  ],
+  "priority": 100,
+  "composed_of": [
+    "doc_meta_common_v1"
+  ],
+  "_meta": {
+    "tier": "TAIL",
+    "primary_shards": 2,
+    "replicas": 2,
+    "planned_max_docs_per_index": 200000000
+  },
+  "template": {
+    "settings": {
+      "number_of_shards": 2
+    }
+  }
+}
+
+
+### ----------------------------------------------------------------------------
+### 5. 发布前模拟：确认索引名命中正确模板
+### ----------------------------------------------------------------------------
+
+POST /_index_template/_simulate_index/doc_meta_head_example_000
+
+POST /_index_template/_simulate_index/doc_meta_mid_00
+
+POST /_index_template/_simulate_index/doc_meta_tail_00
+
+
+### ----------------------------------------------------------------------------
+### 6. 查询模板
+### ----------------------------------------------------------------------------
+
+GET /_component_template/doc_meta_common_v1
+
+GET /_index_template/doc_meta_head_template_v1
+
+GET /_index_template/doc_meta_mid_template_v1
+
+GET /_index_template/doc_meta_tail_template_v1
+
+
+### ----------------------------------------------------------------------------
+### 7. 新索引创建后的配置检查
+### ----------------------------------------------------------------------------
+
+GET /doc_meta_head_example_000/_settings?filter_path=*.settings.index.number_of_shards,*.settings.index.number_of_replicas,*.settings.index.refresh_interval,*.settings.index.mapping.total_fields.limit
+
+GET /_cat/shards/doc_meta_head_example_000?v&h=index,shard,prirep,state,docs,store,node&s=store:desc

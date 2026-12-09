@@ -10,11 +10,12 @@ final case class WriterConfig(
   errorIndex: String,
   errorCountThreshold: Long,
   errorRatioThreshold: Double,
-  esOptions: Map[String, String]
+  esOptions: Map[String, String],
+  jobId: Option[String] = None
 )
 
 object WriterConfig {
-  private val Allowed = Set("source-table", "rule-table", "where", "batch-id", "dry-run", "write-partitions", "error-index", "error-count-threshold", "error-ratio-threshold")
+  private val Allowed = Set("source-table", "rule-table", "where", "batch-id", "dry-run", "write-partitions", "error-index", "error-count-threshold", "error-ratio-threshold", "job-id")
   private val EsOptionNames = Set(
     "es-nodes",
     "es-port",
@@ -38,13 +39,13 @@ object WriterConfig {
     if (ratioThreshold.isNaN || ratioThreshold.isInfinity || ratioThreshold < 0.0 || ratioThreshold > 1.0)
       throw new IllegalArgumentException("--error-ratio-threshold must be between 0 and 1")
     WriterConfig(
-      table("source-table", Cli.value("source-table", parsed, env, "default.source_table")),
-      table("rule-table", Cli.value("rule-table", parsed, env, "default.module_index_rule")),
+      Cli.table("source-table", Cli.value("source-table", parsed, env, "default.source_table")),
+      Cli.table("rule-table", Cli.value("rule-table", parsed, env, "default.module_index_rule")),
       Cli.optional("where", parsed, env), batchId,
       Cli.boolean("dry-run", parsed, env, default = false), partitions,
       Cli.value("error-index", parsed, env, "module_index_error").trim,
       countThreshold, ratioThreshold,
-      esOptions(parsed, env)
+      esOptions(parsed, env), Cli.optional("job-id", parsed, env)
     )
   }
 
@@ -66,10 +67,4 @@ object WriterConfig {
   private def integer(name: String, raw: String): Int = try raw.trim.toInt catch { case _: NumberFormatException => throw new IllegalArgumentException(s"--$name must be an integer") }
   private def long(name: String, raw: String): Long = try raw.trim.toLong catch { case _: NumberFormatException => throw new IllegalArgumentException(s"--$name must be a whole number") }
   private def decimal(name: String, raw: String): Double = try raw.trim.toDouble catch { case _: NumberFormatException => throw new IllegalArgumentException(s"--$name must be a decimal") }
-  private def table(name: String, raw: String): String = {
-    val value = raw.trim
-    if (!"[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*".r.pattern.matcher(value).matches)
-      throw new IllegalArgumentException(s"--$name must be a database.table identifier")
-    value
-  }
 }

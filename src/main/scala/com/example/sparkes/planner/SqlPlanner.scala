@@ -55,6 +55,7 @@ final class SqlPlanner(spark: SparkSession, sqlUri: Option[String] = None) exten
       .replace("${index_root}", settings.indexRoot)
       .replace("${mid_index_count}", settings.midIndexCount.toString)
       .replace("${tail_index_count}", settings.tailIndexCount.toString)
+      .replace("${shared_index_digits}", settings.sharedIndexDigits.toString)
   }
 
   private def validateIndexCounts(stats: Seq[ModuleStat], settings: PlannerSettings): Unit = {

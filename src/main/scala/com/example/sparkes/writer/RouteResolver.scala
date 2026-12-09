@@ -22,10 +22,10 @@ object RouteResolver {
   def resolve(source: DataFrame, rules: DataFrame, batchLabel: String): RoutedData = {
     val originalColumns = source.columns.toSeq
     val preparedRules = rules.select(
-      col("module_id").cast(StringType).as("__rule_module_id"),
-      col("tier").cast(StringType).as("__rule_tier"),
-      col("target_index").cast(StringType).as("__rule_target_index"),
-      col("index_prefix").cast(StringType).as("__rule_index_prefix"),
+      trim(col("module_id").cast(StringType)).as("__rule_module_id"),
+      upper(trim(col("tier").cast(StringType))).as("__rule_tier"),
+      coalesce(col("target_index").cast(StringType), lit("")).as("__rule_target_index"),
+      coalesce(col("index_prefix").cast(StringType), lit("")).as("__rule_index_prefix"),
       col("bucket_count").cast(IntegerType).as("__rule_bucket_count"),
       col("doc_count").cast(LongType).as("__rule_doc_count"),
       col("enabled").cast(BooleanType).as("__rule_enabled")
@@ -33,7 +33,7 @@ object RouteResolver {
     val normalRule = col("__rule_tier").isin("HEAD", "MID", "TAIL") && col("__rule_bucket_count") === lit(1) &&
       col("__rule_doc_count") >= lit(0L) &&
       length(trim(col("__rule_target_index"))).gt(0) &&
-      length(trim(col("__rule_index_prefix"))).eqNullSafe(0) &&
+      (col("__rule_index_prefix") === lit("") || col("__rule_index_prefix") === col("__rule_target_index")) &&
       col("__rule_target_index").rlike(ValidIndexName)
     val bucketedRule = col("__rule_tier") === lit("HEAD") && col("__rule_bucket_count") > lit(1) &&
       col("__rule_bucket_count") <= lit(1000) && col("__rule_doc_count") >= lit(0L) &&
@@ -77,6 +77,7 @@ object RouteResolver {
       "left"
     )
     val docId = trim(col("doc_id").cast(StringType))
+    val bucketKey = if (rules.columns.contains("bucket_no")) col("doc_id").cast(StringType) else col("doc_id")
     val moduleId = col("__source_module_id")
     val errorReason = when(docId.isNull || length(docId) === 0, lit("blank_doc_id"))
       .when(moduleId.isNull || length(moduleId) === 0, lit("blank_module_id"))
@@ -86,7 +87,7 @@ object RouteResolver {
       col("__rule_bucket_count") > lit(1),
       concat(
         col("__rule_index_prefix"),
-        format_string("_%03d", pmod(xxhash64(col("doc_id")), col("__rule_bucket_count")))
+        format_string("_%03d", pmod(xxhash64(bucketKey), col("__rule_bucket_count")))
       )
     )
       .otherwise(col("__rule_target_index"))

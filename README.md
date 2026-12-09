@@ -43,7 +43,7 @@ mvn package
 
 规划器的完整默认值为：`--mode=init`、`--planner-type=greedy`、`--source-table=default.source_table`、`--rule-table=default.module_index_rule`、`--allow-reinitialize=false`、`--tail-upper-exclusive=20000000`、`--mid-upper-inclusive=100000000`、`--huge-head-threshold-exclusive=500000000`、`--docs-per-head-bucket=500000000`、`--mid-index-count=8`、`--tail-index-count=4` 和 `--index-root=doc_meta`。写入器默认值为：`--source-table=default.source_table`、`--rule-table=default.module_index_rule`、`--dry-run=false`、`--write-partitions=1`、`--error-index=module_index_error`、`--error-count-threshold=0` 和 `--error-ratio-threshold=0.0`。
 
-以下 runner 控制项仅支持环境变量：三个脚本均通过 `SPARK_SUBMIT=spark-submit` 和 `APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar` 选择启动器和作业包；只有 `es_full_backfill.sh` 使用 `LOG_DIR=logs/es_backfill` 选择每次尝试的日志目录。这些不是命令行参数，不能由作业参数覆盖。
+规划器的 runner 控制项仅支持环境变量，包括 `SPARK_SUBMIT=spark-submit` 和 `APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar`。这些不是命令行参数。写入和回填兼容旧脚本的 `SPARK_SUBMIT_BIN`、`--app-jar`、`--master`、`--deploy-mode`、`--executor-cores`、`--executor-memory`、`--connector-jar` 和可重复的 `--conf`，也支持下划线形式。ES Connector 由集群提供时可直接提交应用 JAR；使用独立 Connector JAR 时可用 `--connector-jar` 生成 Spark 的 `--jars` 参数。构建默认保留 Devproj 的 Spark 3.3.2、Scala 2.12.15 和 ES Connector 7.17.17。
 
 写入器仅接受以下连接器参数：`--es-nodes`、`--es-port`、`--es-net-ssl`、`--es-nodes-wan-only`、`--es-batch-size-entries`、`--es-batch-size-bytes` 和 `--es-http-timeout`。不要尝试覆盖 `es.mapping.id`、`es.write.operation` 或 `es.mapping.exclude`；作业会固定这些配置以保证动态路由安全。
 
@@ -72,6 +72,8 @@ bin/module_index_planner.sh --mode daily --batch-id 2026-09-04 \
 
 Daily 会保留每个已有模块的层级和物理路由，只把本批次观测到的增量加入 `doc_count`，并为新模块分配规则。已经完整应用的重复批次会被跳过；部分模块已标记、部分未标记的批次会失败，必须先从可信规则表快照恢复再重试。不要并发运行规划器和写入器：规则表经过生成、校验后使用 Spark overwrite 语义替换，这不是跨系统事务。如果规划失败，不要启动 Elasticsearch 写入。
 
+规则表含 `bucket_no` 时按旧版表结构读写。已有索引名、桶数和开关沿用历史值，新的 MID/TAIL 规则继续使用两位尾号。旧 Plan C Daily 表如果缺少 `last_batch_id`，先确定可靠的增量处理进度，再为表增加 STRING 类型的批次字段。字段保存每个模块最后一次累计的批次，跨后续日期补跑更早的规则累计应先核对快照。写入器可以直接读旧 Plan C 的路由字段。
+
 `greedy`（B）按新 Mid/Tail 模块的文档数降序排列，并逐个放入当前负载最低的共享索引。它会考虑既有负载，因此是稳定的生产选择。`sql`（C）采用确定性的排名取模分配，适合对照和验证，但对新模块只提供近似均衡，而不是考虑现有负载的贪心结果。
 
 C 规划器可以使用内置 SQL，也可以指向返回规定规划 schema 的本地或 Hadoop 文件系统 URI。外部 SQL 只负责分配查询，不具备写规则表的权限：
@@ -82,6 +84,8 @@ bin/module_index_planner.sh --mode init --planner-type sql \
   --source-table warehouse.source_table \
   --rule-table warehouse.module_index_rule
 ```
+
+需要复现聊天中 Daily SQL 的蛇形分配时，把 `sql/module_index_shared_snake.sql` 放到 Spark driver 可访问的位置，再通过 `--planner-type sql --planner-sql <URI>` 使用。该文件只计算新增共享模块的目标索引，规则累计和写回由同一个规划器处理。
 
 ## 日常写入与错误策略
 
@@ -125,13 +129,22 @@ bin/es_full_backfill.sh \
   --rule-table warehouse.module_index_rule
 ```
 
-每次尝试的日志默认写入 `logs/es_backfill/batch-<id>-attempt-<n>.log`。若最终仍有失败，脚本以非零状态退出并打印失败批次 ID。处理原因后，可使用 `--batch-id` 继续运行对应批次。如果源表无法针对 MD5 分区条件做裁剪，每个批次都可能触发一次全表扫描。此时应先创建按相同 128 个哈希桶分区的临时数据源，核对记录数后传入合适的过滤源或视图；脚本不会自动创建这份可能非常庞大的副本。
+默认使用 `LOG_DIR=logs/es_backfill`。可通过 `--log-root` 和 `--run-id` 为一次执行选择独立日志目录。目录包含 `summary.log`、`failed_initial.txt`、`failed_final.txt` 及每次尝试的 `batch-<id>-attempt-<n>.log`。最终仍失败时，脚本以非零状态退出。处理原因后，可使用 `--batch-id` 补跑对应批次。空 `doc_id` 和只有空格的 `doc_id` 统一进入第 0 批的错误流，是否写错误索引仍受错误阈值控制。如果源表无法按哈希条件裁剪，每个批次可能扫描源表。
 
 ## Elasticsearch 模板、alias 与迁移
 
 创建匹配的物理索引前，先应用 `sql/elasticsearch/index_templates.json` 中的 Mid 和 Tail composable template。示例使用 `refresh_interval=30s`，Mid 配置 5 个 primary shard 和 1 个 replica，Tail 配置 2 个 primary shard 和 1 个 replica；mapping 仅包含 `module_id` 和 `doc_id` 两个 keyword 占位字段。投产前应替换为完整且一致的业务 mapping。建议以每个 primary shard 约 20 GB 为目标，并在达到 25 GB 前准备扩容；实际 shard 数还取决于数据保留周期、压缩率、查询负载、节点容量和恢复目标。
 
 Alias 仅用于查询。`sql/elasticsearch/alias_examples.json` 展示了共享 Mid/Tail 索引的过滤 alias、独立 Head 索引的 alias，以及跨多个分桶 Head 索引的 alias。共享 alias 必须保留精确的 `module_id` 过滤条件，且不能作为 Spark 写入目标。
+
+`sql/elasticsearch/es-7.17-production-index-templates.http` 保存聊天中的另一套模板参数，HEAD/MID/TAIL 分别为 6/6/2 个主分片，每主分片 2 个副本。它与本仓库早期示例的 MID 5 个主分片和 1 个副本有差异。建索引前按内网生效的 settings 选定模板。
+
+可以通过 Beeline 生成 Alias 请求，默认打印 JSON。核对后传入 `--es-url` 和 `--apply`，由 curl 提交 `_aliases` 请求。命令只增加规则表中的映射，适用于新索引的 Alias 初始化。
+
+```bash
+bin/sync_module_aliases.sh --beeline-url 'jdbc:hive2://spark-host:10000' \
+  --rule-table warehouse.module_index_rule
+```
 
 迁移模块时，应先停止或隔离其写入器并保存规则表快照；创建并验证目标索引/template；reindex 或双写校验模块文档；通过受控 reinitialize 或可信表恢复流程更新模块规则；随后原子调整读取 alias 并恢复写入。删除任何内容前都必须核对数量和样本。本工具集有意不自动完成这些动作：已有 Daily 规则会保留原物理路由，不提供自动迁移、alias 切换、索引创建/删除或 Elasticsearch 回滚。只有在运维批准的数据恢复方案下才能恢复 alias 和可信规则表快照；仅覆盖规则表无法撤销已写入 Elasticsearch 的文档。
 

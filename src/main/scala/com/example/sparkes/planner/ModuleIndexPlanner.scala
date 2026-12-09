@@ -5,7 +5,7 @@ import java.sql.Timestamp
 import com.example.sparkes.config.PlannerConfig
 import com.example.sparkes.model.{ModuleStat, PlanningResult, PlanningStatus}
 import org.apache.spark.sql.SparkSession
-import org.apache.spark.sql.functions.{col, count, lit}
+import org.apache.spark.sql.functions.{col, count, lit, trim}
 import org.slf4j.LoggerFactory
 
 object ModuleIndexPlanner {
@@ -17,13 +17,14 @@ object ModuleIndexPlanner {
     env: Map[String, String]
   ): PlanningResult = {
     val repository = new RuleRepository(spark, config.ruleTable)
+    if (config.mode == "daily") repository.requireBatchMarker()
     val source = config.where match {
       case Some(condition) => spark.table(config.sourceTable).filter(condition)
       case None => spark.table(config.sourceTable)
     }
     val stats = source
       .filter(col("module_id").isNotNull)
-      .groupBy(col("module_id").cast("string"))
+      .groupBy(trim(col("module_id").cast("string")).as("module_id"))
       .agg(count(lit(1)).as("doc_count"))
       .collect()
       .toSeq
@@ -39,7 +40,7 @@ object ModuleIndexPlanner {
       stats,
       existing,
       planner,
-      config.settings,
+      if (repository.usesLegacySchema) config.settings.copy(sharedIndexDigits = 2) else config.settings,
       new Timestamp(System.currentTimeMillis())
     )
 

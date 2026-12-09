@@ -109,4 +109,16 @@ set -e
 SOURCE_TABLE="env.source" run_backfill --batch-id 7 --source-table cli.source
 grep -F -- '--source-table cli.source' "$arguments_log" >/dev/null || { cat "$arguments_log" >&2; fail "CLI source table should override environment"; }
 
+run_backfill --batch_id 007 --run_id compatibility --executor_cores 4 --executor_memory 8g \
+  --driver-memory 4g --master yarn --connector_jar /example/es.jar --partitions 12 --batch_entries 1000
+assert_equals "7" "$(cat "$invocations")" "legacy flags and padded batch IDs should still select one batch"
+for arg in '--executor-cores 4' '--executor-memory 8g' '--jars /example/es.jar' \
+  '--write-partitions 12' '--es-batch-size-entries 1000' 'spark.yarn.submit.waitAppCompletion=true'; do
+  grep -F -- "$arg" "$arguments_log" >/dev/null || fail "missing forwarded argument $arg"
+done
+grep -F 'hash_range=0e00-0fff' "$temp_dir/logs/compatibility/summary.log" >/dev/null ||
+  fail "summary should contain the legacy hash range"
+[[ -f "$temp_dir/logs/compatibility/batch-7-attempt-1.log" ]] || fail "missing attempt log"
+assert_equals "" "$(cat "$temp_dir/logs/compatibility/failed_final.txt")" "no batches should remain failed"
+
 printf 'es_full_backfill_test: PASS\n'

@@ -31,7 +31,8 @@ final class GreedyPlanner extends Planner {
   ): Seq[IndexRule] = {
     val indexCount = if (tier == "MID") settings.midIndexCount else settings.tailIndexCount
     require(indexCount > 0, s"$tier index count must be positive")
-    val indexes = (0 until indexCount).map(number => s"${settings.indexRoot}_${tier.toLowerCase}_${f"$number%03d"}")
+    val format = s"%0${settings.sharedIndexDigits}d"
+    val indexes = (0 until indexCount).map(number => s"${settings.indexRoot}_${tier.toLowerCase}_${format.format(number)}")
     val existingLoads = existingRules.filter(_.tier == tier).groupBy(_.targetIndex).mapValues(_.map(_.docCount).sum)
     var queue = TreeSet.empty[(Long, String)] ++ indexes.map(index => existingLoads.getOrElse(index, 0L) -> index)
 

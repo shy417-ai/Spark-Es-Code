@@ -90,6 +90,35 @@ class RuleRepositorySpec extends AnyFunSuite with BeforeAndAfterAll {
     }
     assert(repository.load() == Seq(previous))
   }
+
+  test("repository updates the original legacy schema and preserves physical routes") {
+    val legacyTable = s"${tableName}_legacy"
+    spark.sql(s"""
+      CREATE TABLE $legacyTable (
+        module_id STRING, tier STRING, target_index STRING, index_prefix STRING, bucket_no INT,
+        bucket_count INT, doc_count BIGINT, enabled BOOLEAN, updated_at TIMESTAMP, last_batch_id STRING
+      ) STORED AS PARQUET
+    """)
+    try {
+      spark.sql(s"""
+        INSERT INTO $legacyTable VALUES
+        ('ordinary','MID','doc_meta_mid_03','doc_meta_mid_03',3,1,42,true,TIMESTAMP '2026-09-01 01:02:03','prior'),
+        ('bucketed','HEAD',NULL,'doc_meta_head_bucketed',NULL,3,900,false,TIMESTAMP '2026-09-01 01:02:03',NULL)
+      """)
+      val repository = new RuleRepository(spark, legacyTable)
+      assert(repository.usesLegacySchema)
+      repository.requireBatchMarker()
+      val rules = repository.load().map(rule => rule.copy(docCount = rule.docCount + 1))
+      repository.overwrite(rules)
+
+      assert(repository.load().sortBy(_.moduleId) == rules.sortBy(_.moduleId))
+      val stored = spark.table(legacyTable).select("module_id", "target_index", "index_prefix", "bucket_no")
+        .collect().map(row => row.getString(0) -> row).toMap
+      assert(stored("ordinary").getString(2) == "doc_meta_mid_03")
+      assert(stored("ordinary").getInt(3) == 3)
+      assert(stored("bucketed").isNullAt(1))
+    } finally spark.sql(s"DROP TABLE IF EXISTS $legacyTable")
+  }
 }
 
 private[planner] object LocalHiveSession {

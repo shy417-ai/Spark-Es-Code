@@ -88,6 +88,23 @@ class Spark2EsSpec extends AnyFunSuite with BeforeAndAfterAll {
     assert(sink.errorCalls == 0)
   }
 
+  test("backfill routes empty ids once in batch zero and accepts a legacy index rule") {
+    val names = createViews(Seq(("ok", null), ("ok", ""), ("ok", "  "), ("ok", "a")), Seq.empty)
+    spark.sql(s"""
+      SELECT 'ok' AS module_id, 'MID' AS tier, 'doc_meta_mid_00' AS target_index,
+             'doc_meta_mid_00' AS index_prefix, 0 AS bucket_no, 1 AS bucket_count,
+             1L AS doc_count, true AS enabled
+    """).createOrReplaceTempView(names._2)
+    val settings = config(names, dryRun = true, errorCountThreshold = 3L, errorRatioThreshold = 1.0)
+
+    val batchZero = Spark2Es.run(spark, settings.copy(batchId = Some(0)), new RecordingSink)
+    val batchSix = Spark2Es.run(spark, settings.copy(batchId = Some(6)), new RecordingSink)
+    assert(batchZero.errorsByReason == Map("blank_doc_id" -> 3L))
+    assert(batchZero.businessCount == 0L)
+    assert(batchSix.businessByIndex == Map("doc_meta_mid_00" -> 1L))
+    assert(batchSix.errorCount == 0L)
+  }
+
   private def createViews(sourceRows: Seq[(String, String)], rules: Seq[IndexRule]): (String, String) = {
     val activeSpark = spark
     import activeSpark.implicits._

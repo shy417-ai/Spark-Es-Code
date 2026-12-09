@@ -46,8 +46,8 @@ object PlannerConfig {
     val settings = plannerSettings(parsed, env)
     PlannerConfig(
       mode, plannerType,
-      table("source-table", Cli.value("source-table", parsed, env, "default.source_table")),
-      table("rule-table", Cli.value("rule-table", parsed, env, "default.module_index_rule")),
+      Cli.table("source-table", Cli.value("source-table", parsed, env, "default.source_table")),
+      Cli.table("rule-table", Cli.value("rule-table", parsed, env, "default.module_index_rule")),
       batchId,
       Cli.optional("where", parsed, env),
       Cli.optional("planner-sql", parsed, env),
@@ -115,10 +115,4 @@ object PlannerConfig {
     throw new IllegalArgumentException(s"Unknown option: --$name")
   }
 
-  private def table(name: String, raw: String): String = {
-    val value = raw.trim
-    if (!"[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*".r.pattern.matcher(value).matches)
-      throw new IllegalArgumentException(s"--$name must be a database.table identifier")
-    value
-  }
 }

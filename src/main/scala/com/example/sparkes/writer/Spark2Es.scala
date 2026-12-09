@@ -1,7 +1,7 @@
 package com.example.sparkes.writer
 
 import com.example.sparkes.config.WriterConfig
-import org.apache.spark.sql.functions.{col, lit, md5, substring}
+import org.apache.spark.sql.functions.{col, length, lit, md5, substring, trim}
 import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.elasticsearch.spark.sql._
 
@@ -21,7 +21,7 @@ trait EsSink {
 object EsSink {
   object Elasticsearch extends EsSink {
     override def writeBusiness(rows: DataFrame, writePartitions: Int, options: Map[String, String]): Unit =
-      rows.repartition(writePartitions, col("es_target_index")).saveToEs("{es_target_index}", options)
+      rows.repartition(writePartitions, col("es_target_index"), col("doc_id")).saveToEs("{es_target_index}", options)
 
     override def writeErrors(rows: DataFrame, index: String, options: Map[String, String]): Unit =
       rows.saveToEs(index, options)
@@ -40,16 +40,19 @@ object Spark2Es {
   def run(spark: SparkSession, config: WriterConfig, sink: EsSink): WriteSummary = {
     rejectUnsafeOptions(config.esOptions)
     val source = sourceForRun(spark, config)
-    val routed = RouteResolver.resolve(source, spark.table(config.ruleTable), config.batchId.map(_.toString).getOrElse("daily"))
-    val businessCount = routed.businessRows.count()
-    val errorCount = routed.errorRows.count()
+    val batchLabel = config.jobId.orElse(config.batchId.map(_.toString)).getOrElse("daily")
+    val routed = RouteResolver.resolve(source, spark.table(config.ruleTable), batchLabel)
+    val businessByIndex = countBy(routed.businessRows, "es_target_index")
+    val errorsByReason = countBy(routed.errorRows, "error_reason")
+    val businessCount = businessByIndex.values.sum
+    val errorCount = errorsByReason.values.sum
     val totalCount = businessCount + errorCount
     val summary = WriteSummary(
       totalCount,
       businessCount,
       errorCount,
-      countBy(routed.businessRows, "es_target_index"),
-      countBy(routed.errorRows, "error_reason")
+      businessByIndex,
+      errorsByReason
     )
 
     if (errorCount > config.errorCountThreshold ||
@@ -69,7 +72,14 @@ object Spark2Es {
   def main(args: Array[String]): Unit = {
     val config = WriterConfig.from(args, sys.env)
     val spark = SparkSession.builder().appName("Spark2Es").enableHiveSupport().getOrCreate()
-    try run(spark, config)
+    try {
+      val summary = run(spark, config)
+      println(s"total=${summary.totalCount} valid=${summary.businessCount} errors=${summary.errorCount}")
+      if (config.dryRun) {
+        summary.businessByIndex.toSeq.sortBy(_._1).foreach { case (index, count) => println(s"index=$index count=$count") }
+        summary.errorsByReason.toSeq.sortBy(_._1).foreach { case (reason, count) => println(s"error=$reason count=$count") }
+      }
+    }
     finally spark.stop()
   }
 
@@ -78,7 +88,10 @@ object Spark2Es {
     config.batchId match {
       case Some(batchId) =>
         val range = BackfillRange.forBatch(batchId)
-        scoped.filter(substring(md5(col("doc_id").cast("string")), 1, 4).between(lit(range.start), lit(range.end)))
+        val docId = col("doc_id").cast("string")
+        val blank = docId.isNull || length(trim(docId)) === lit(0)
+        val inRange = substring(md5(docId), 1, 4).between(lit(range.start), lit(range.end))
+        scoped.filter((!blank && inRange) || (blank && lit(batchId == 0)))
       case None => scoped
     }
   }

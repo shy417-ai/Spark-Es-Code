@@ -7,5 +7,6 @@ final case class PlannerSettings(
   docsPerHeadBucket: Long = 500000000L,
   midIndexCount: Int = 8,
   tailIndexCount: Int = 4,
-  indexRoot: String = "doc_meta"
+  indexRoot: String = "doc_meta",
+  sharedIndexDigits: Int = 3
 )

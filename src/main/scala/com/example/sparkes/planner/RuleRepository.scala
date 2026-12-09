@@ -1,6 +1,7 @@
 package com.example.sparkes.planner
 
 import com.example.sparkes.model.IndexRule
+import org.apache.spark.sql.functions.{col, lit, regexp_extract, when}
 import org.apache.spark.sql.types.{BooleanType, IntegerType, LongType, StringType, StructField, StructType, TimestampType}
 import org.apache.spark.sql.{Row, SaveMode, SparkSession}
 
@@ -10,16 +11,34 @@ final class RuleRepository(spark: SparkSession, tableName: String) {
   def existsAndNonEmpty: Boolean =
     spark.catalog.tableExists(tableName) && spark.table(tableName).take(1).nonEmpty
 
+  def usesLegacySchema: Boolean =
+    spark.catalog.tableExists(tableName) && spark.table(tableName).columns.contains("bucket_no")
+
+  def requireBatchMarker(): Unit = {
+    if (spark.catalog.tableExists(tableName) && !spark.table(tableName).columns.contains("last_batch_id"))
+      throw new IllegalStateException(s"Add a STRING last_batch_id column to $tableName before running daily mode")
+  }
+
   def load(): Seq[IndexRule] = {
     if (!spark.catalog.tableExists(tableName)) Seq.empty
     else {
-      spark.table(tableName).select(ColumnNames.head, ColumnNames.tail: _*).collect().toSeq.map { row =>
+      val table = spark.table(tableName)
+      val columns = table.columns.toSet
+      val selected = ColumnNames.map {
+        case "created_at" if !columns("created_at") => col("updated_at").as("created_at")
+        case "last_batch_id" if !columns("last_batch_id") => lit(null).cast(StringType).as("last_batch_id")
+        case name => col(name)
+      }
+      table.select(selected: _*).collect().toSeq.map { row =>
+        val targetIndex = Option(row.getString(2)).getOrElse("")
+        val indexPrefix = Option(row.getString(3)).getOrElse("")
+        val bucketCount = row.getInt(4)
         IndexRule(
           moduleId = requiredString(row, 0),
           tier = requiredString(row, 1),
-          targetIndex = requiredString(row, 2),
-          indexPrefix = requiredString(row, 3),
-          bucketCount = row.getInt(4),
+          targetIndex = targetIndex,
+          indexPrefix = if (bucketCount == 1 && indexPrefix == targetIndex) "" else indexPrefix,
+          bucketCount = bucketCount,
           docCount = row.getLong(5),
           lastBatchId = Option(row.getString(6)),
           enabled = row.getBoolean(7),
@@ -47,7 +66,18 @@ final class RuleRepository(spark: SparkSession, tableName: String) {
         rule.updatedAt
       )
     }
-    spark.createDataFrame(spark.sparkContext.parallelize(rows), Schema)
+    val table = spark.table(tableName)
+    val legacy = table.columns.contains("bucket_no")
+    val projected = table.columns.map {
+      case "target_index" if legacy => when(col("bucket_count") === 1, col("target_index")).as("target_index")
+      case "index_prefix" if legacy =>
+        when(col("bucket_count") === 1, col("target_index")).otherwise(col("index_prefix")).as("index_prefix")
+      case "bucket_no" =>
+        when(col("tier").isin("MID", "TAIL"), regexp_extract(col("target_index"), "_([0-9]+)$", 1).cast(IntegerType))
+          .as("bucket_no")
+      case name => col(name)
+    }
+    spark.createDataFrame(spark.sparkContext.parallelize(rows), Schema).select(projected: _*)
       .write
       .mode(SaveMode.Overwrite)
       .insertInto(tableName)

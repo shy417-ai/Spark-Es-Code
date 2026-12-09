@@ -29,6 +29,13 @@ object Cli {
 
   def environmentName(name: String): String = name.replace('-', '_').toUpperCase
 
+  def table(name: String, raw: String): String = {
+    val value = raw.trim
+    if (!value.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?"))
+      throw new IllegalArgumentException(s"--$name must be a table or database.table identifier")
+    value
+  }
+
   def redact(name: String, value: String): String =
     if (Seq("password", "secret", "token").exists(name.toLowerCase.contains)) "[REDACTED]" else value
 }
