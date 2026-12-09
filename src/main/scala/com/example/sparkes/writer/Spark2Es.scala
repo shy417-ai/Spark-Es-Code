@@ -3,6 +3,7 @@ package com.example.sparkes.writer
 import com.example.sparkes.config.WriterConfig
 import org.apache.spark.sql.functions.{col, length, lit, md5, substring, trim}
 import org.apache.spark.sql.{DataFrame, SparkSession}
+import org.apache.spark.storage.StorageLevel
 import org.elasticsearch.spark.sql._
 
 final case class WriteSummary(
@@ -40,8 +41,16 @@ object Spark2Es {
   def run(spark: SparkSession, config: WriterConfig, sink: EsSink): WriteSummary = {
     rejectUnsafeOptions(config.esOptions)
     val source = sourceForRun(spark, config)
+    val rules = spark.table(config.ruleTable).persist(StorageLevel.MEMORY_AND_DISK)
+    try {
+      rules.count()
+      writeRouted(source, rules, config, sink)
+    } finally rules.unpersist()
+  }
+
+  private def writeRouted(source: DataFrame, rules: DataFrame, config: WriterConfig, sink: EsSink): WriteSummary = {
     val batchLabel = config.jobId.orElse(config.batchId.map(_.toString)).getOrElse("daily")
-    val routed = RouteResolver.resolve(source, spark.table(config.ruleTable), batchLabel)
+    val routed = RouteResolver.resolve(source, rules, batchLabel)
     val businessByIndex = countBy(routed.businessRows, "es_target_index")
     val errorsByReason = countBy(routed.errorRows, "error_reason")
     val businessCount = businessByIndex.values.sum

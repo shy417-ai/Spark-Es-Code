@@ -51,6 +51,34 @@ mvn package
 
 ## 规则规划
 
+规划代码按 A、B、C 放在 `com.example.sparkes.planner.a`、`b`、`c`，随同一份应用 JAR 打包。
+
+| 方案 | 入口 | 规则数据 |
+| --- | --- | --- |
+| A | `bin/module_index_planner_a.sh` | 保存草稿和历史发布，Spark 读取最新发布视图 |
+| B | `bin/module_index_planner.sh --planner-type b` | Scala 贪心分配，使用现行 `module_index_rule` |
+| C | `bin/module_index_planner.sh --planner-type c` | Spark SQL 分配，使用现行 `module_index_rule` |
+
+`--planner-type greedy` 和 `--planner-type sql` 分别是 B 和 C 的兼容参数。云端单表 B 的两个历史类名仍可直接提交。
+
+### A 版规则发布
+
+A 使用全量模块统计生成 `DRAFT`。已有模块沿用层级、索引和桶数，重新统计能在本次源表中找到的模块文档总量。新增 MID/TAIL 分配到当前累计负载最低的共享索引，TAIL 按模块 ID 稳定排序。发布后草稿成为 `PUBLISHED`，上一发布版本显示为 `RETIRED`。
+
+```bash
+spark-sql --database warehouse -f sql/planner/a/module_index_rule.sql
+bin/module_index_planner_a.sh --action draft --database warehouse \
+  --version v001 --source-table warehouse.full_metadata
+bin/module_index_planner_a.sh --action status --database warehouse
+bin/module_index_planner_a.sh --action publish --database warehouse --version v001
+bin/spark2es_daily.sh --dry-run true --source-table warehouse.daily_metadata \
+  --rule-table warehouse.module_index_rule_a_current
+```
+
+本仓库的 A 版使用 `module_index_rule_a_snapshot` 保存不可变草稿，发布时注册 Hive 分区指向已有快照。相同发布序号只能注册一次。草稿基于过期版本时，须重新生成草稿。发布分区引用快照文件，归档时需保留被引用的快照。首次在已有 ES 数据的环境使用 A 时，应在隔离数据库生成规则并核对既有路由，再将写入器切到发布视图。
+
+### B 和 C 版规则规划
+
 首次生成规则快照时，使用生产环境默认的 B 规划器：
 
 ```bash
@@ -74,7 +102,7 @@ Daily 会保留每个已有模块的层级和物理路由，只把本批次观�
 
 规则表含 `bucket_no` 时按旧版表结构读写。已有索引名、桶数和开关沿用历史值，新的 MID/TAIL 规则继续使用两位尾号。旧 Plan C Daily 表如果缺少 `last_batch_id`，先确定可靠的增量处理进度，再为表增加 STRING 类型的批次字段。字段保存每个模块最后一次累计的批次，跨后续日期补跑更早的规则累计应先核对快照。写入器可以直接读旧 Plan C 的路由字段。
 
-`greedy`（B）按新 MID/TAIL 模块的文档数降序排列，逐个放入当前负载最低的共享索引。它会计算已有规则的负载。云端最后的单表 Plan B 可以用 `com.example.esplanner.ModuleIndexPlannerB` 提交，`com.example.es.ModuleIndexPlannerB` 调用同一份实现。该入口支持 `--mode init|daily`、`--source-table`、`--rule-table`、`--batch-id`、`--mid-buckets` 和 `--tail-buckets`。INIT 可创建旧版规则表，DAILY 按模块检查本批次是否已累计，保留原路由和启用状态。
+`greedy`（B）按新 MID/TAIL 模块的文档数降序排列，逐个放入当前负载最低的共享索引。它会计算已有规则的负载。云端最后的单表 Plan B 位于 `com.example.sparkes.planner.b.ModuleIndexPlannerB`，`com.example.esplanner.ModuleIndexPlannerB` 和 `com.example.es.ModuleIndexPlannerB` 都指向这份实现。该入口支持 `--mode init|daily`、`--source-table`、`--rule-table`、`--batch-id`、`--mid-buckets` 和 `--tail-buckets`。INIT 可创建旧版规则表，DAILY 按模块检查本批次是否已累计，保留原路由和启用状态。
 
 `sql`（C）的默认查询采用云端最后全量 SQL 的 LPT 贪心算法。共享模块按文档数降序分配到当前累计负载最小的桶，负载相同时按桶号选取。它从零统计本次输入的共享模块负载。
 

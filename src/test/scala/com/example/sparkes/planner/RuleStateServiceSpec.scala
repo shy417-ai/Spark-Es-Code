@@ -2,6 +2,8 @@ package com.example.sparkes.planner
 
 import java.sql.Timestamp
 
+import com.example.sparkes.planner.b.GreedyPlanner
+
 import com.example.sparkes.config.PlannerConfig
 import com.example.sparkes.model.{IndexRule, ModuleStat, PlannerSettings, PlanningStatus}
 import org.scalatest.funsuite.AnyFunSuite

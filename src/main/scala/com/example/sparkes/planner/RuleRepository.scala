@@ -3,7 +3,7 @@ package com.example.sparkes.planner
 import com.example.sparkes.model.IndexRule
 import org.apache.spark.sql.functions.{col, lit, regexp_extract, when}
 import org.apache.spark.sql.types.{BooleanType, IntegerType, LongType, StringType, StructField, StructType, TimestampType}
-import org.apache.spark.sql.{Row, SaveMode, SparkSession}
+import org.apache.spark.sql.{DataFrame, Row, SaveMode, SparkSession}
 
 final class RuleRepository(spark: SparkSession, tableName: String) {
   import RuleRepository._
@@ -19,53 +19,11 @@ final class RuleRepository(spark: SparkSession, tableName: String) {
       throw new IllegalStateException(s"Add a STRING last_batch_id column to $tableName before running daily mode")
   }
 
-  def load(): Seq[IndexRule] = {
-    if (!spark.catalog.tableExists(tableName)) Seq.empty
-    else {
-      val table = spark.table(tableName)
-      val columns = table.columns.toSet
-      val selected = ColumnNames.map {
-        case "created_at" if !columns("created_at") => col("updated_at").as("created_at")
-        case "last_batch_id" if !columns("last_batch_id") => lit(null).cast(StringType).as("last_batch_id")
-        case name => col(name)
-      }
-      table.select(selected: _*).collect().toSeq.map { row =>
-        val targetIndex = Option(row.getString(2)).getOrElse("")
-        val indexPrefix = Option(row.getString(3)).getOrElse("")
-        val bucketCount = row.getInt(4)
-        IndexRule(
-          moduleId = requiredString(row, 0),
-          tier = requiredString(row, 1),
-          targetIndex = targetIndex,
-          indexPrefix = if (bucketCount == 1 && indexPrefix == targetIndex) "" else indexPrefix,
-          bucketCount = bucketCount,
-          docCount = row.getLong(5),
-          lastBatchId = Option(row.getString(6)),
-          enabled = row.getBoolean(7),
-          createdAt = row.getTimestamp(8),
-          updatedAt = row.getTimestamp(9)
-        )
-      }
-    }
-  }
+  def load(): Seq[IndexRule] =
+    if (spark.catalog.tableExists(tableName)) readRules(spark.table(tableName)) else Seq.empty
 
   def overwrite(rules: Seq[IndexRule]): Unit = {
-    val materialized = rules.toVector
-    RuleValidator.validate(materialized)
-    val rows = materialized.map { rule =>
-      Row(
-        rule.moduleId,
-        rule.tier,
-        rule.targetIndex,
-        rule.indexPrefix,
-        rule.bucketCount,
-        rule.docCount,
-        rule.lastBatchId.orNull,
-        rule.enabled,
-        rule.createdAt,
-        rule.updatedAt
-      )
-    }
+    val ruleFrame = toDataFrame(spark, rules)
     val table = spark.table(tableName)
     val legacy = table.columns.contains("bucket_no")
     val projected = table.columns.map {
@@ -77,15 +35,10 @@ final class RuleRepository(spark: SparkSession, tableName: String) {
           .as("bucket_no")
       case name => col(name)
     }
-    spark.createDataFrame(spark.sparkContext.parallelize(rows), Schema).select(projected: _*)
+    ruleFrame.select(projected: _*)
       .write
       .mode(SaveMode.Overwrite)
       .insertInto(tableName)
-  }
-
-  private def requiredString(row: Row, index: Int): String = {
-    if (row.isNullAt(index)) throw new IllegalArgumentException(s"Rule table contains null ${ColumnNames(index)}")
-    row.getString(index)
   }
 }
 
@@ -115,4 +68,55 @@ object RuleRepository {
     StructField("created_at", TimestampType, nullable = false),
     StructField("updated_at", TimestampType, nullable = false)
   ))
+
+  private[planner] def readRules(table: DataFrame): Seq[IndexRule] = {
+    val columns = table.columns.toSet
+    val selected = ColumnNames.map {
+      case "created_at" if !columns("created_at") => col("updated_at").as("created_at")
+      case "last_batch_id" if !columns("last_batch_id") => lit(null).cast(StringType).as("last_batch_id")
+      case name => col(name)
+    }
+    table.select(selected: _*).collect().toSeq.map { row =>
+      val targetIndex = Option(row.getString(2)).getOrElse("")
+      val indexPrefix = Option(row.getString(3)).getOrElse("")
+      val bucketCount = row.getInt(4)
+      IndexRule(
+        moduleId = requiredString(row, 0),
+        tier = requiredString(row, 1),
+        targetIndex = targetIndex,
+        indexPrefix = if (bucketCount == 1 && indexPrefix == targetIndex) "" else indexPrefix,
+        bucketCount = bucketCount,
+        docCount = row.getLong(5),
+        lastBatchId = Option(row.getString(6)),
+        enabled = row.getBoolean(7),
+        createdAt = row.getTimestamp(8),
+        updatedAt = row.getTimestamp(9)
+      )
+    }
+  }
+
+  private[planner] def toDataFrame(spark: SparkSession, rules: Seq[IndexRule]): DataFrame = {
+    val materialized = rules.toVector
+    RuleValidator.validate(materialized)
+    val rows = materialized.map { rule =>
+      Row(
+        rule.moduleId,
+        rule.tier,
+        rule.targetIndex,
+        rule.indexPrefix,
+        rule.bucketCount,
+        rule.docCount,
+        rule.lastBatchId.orNull,
+        rule.enabled,
+        rule.createdAt,
+        rule.updatedAt
+      )
+    }
+    spark.createDataFrame(spark.sparkContext.parallelize(rows), Schema)
+  }
+
+  private def requiredString(row: Row, index: Int): String = {
+    if (row.isNullAt(index)) throw new IllegalArgumentException(s"Rule table contains null ${ColumnNames(index)}")
+    row.getString(index)
+  }
 }

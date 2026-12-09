@@ -8,6 +8,7 @@ Usage: module_index_planner.sh [planner options]
 
 Runs com.example.sparkes.planner.ModuleIndexPlanner through spark-submit.
 Each setting uses CLI > environment > default precedence.
+Planner types: b (greedy) and c (sql). Use module_index_planner_a.sh for A.
 
 Defaults: SPARK_SUBMIT=spark-submit, APP_JAR=target/spark-es-toolkit-1.0.0-SNAPSHOT-shaded.jar,
 --mode=init, --planner-type=greedy, --source-table=default.source_table,

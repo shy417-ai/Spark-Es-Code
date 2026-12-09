@@ -2,6 +2,8 @@ package com.example.sparkes.planner
 
 import java.sql.Timestamp
 
+import com.example.sparkes.planner.c.{SqlPlanner, SqlResourceLoader}
+
 import com.example.sparkes.model.{ModuleStat, PlannerSettings}
 import org.apache.spark.sql.SparkSession
 import org.scalatest.BeforeAndAfterAll

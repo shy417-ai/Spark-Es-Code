@@ -4,6 +4,8 @@ import java.sql.Timestamp
 
 import com.example.sparkes.config.PlannerConfig
 import com.example.sparkes.model.{ModuleStat, PlanningResult, PlanningStatus}
+import com.example.sparkes.planner.b.GreedyPlanner
+import com.example.sparkes.planner.c.SqlPlanner
 import org.apache.spark.sql.SparkSession
 import org.apache.spark.sql.functions.{col, count, lit, trim}
 import org.slf4j.LoggerFactory

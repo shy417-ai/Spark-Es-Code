@@ -38,8 +38,11 @@ object PlannerConfig {
     rejectUnknown(parsed)
     val mode = Cli.value("mode", parsed, env, "init").trim.toLowerCase
     if (!Set("init", "daily").contains(mode)) throw new IllegalArgumentException("--mode must be init or daily")
-    val plannerType = Cli.value("planner-type", parsed, env, "greedy").trim.toLowerCase
-    if (!Set("greedy", "sql").contains(plannerType)) throw new IllegalArgumentException("--planner-type must be greedy or sql")
+    val plannerType = Cli.value("planner-type", parsed, env, "greedy").trim.toLowerCase match {
+      case "b" | "greedy" => "greedy"
+      case "c" | "sql" => "sql"
+      case _ => throw new IllegalArgumentException("--planner-type must be b (greedy) or c (sql)")
+    }
     val batchId = Cli.optional("batch-id", parsed, env)
     if (mode == "daily" && batchId.isEmpty) throw new IllegalArgumentException("--batch-id is required for daily mode")
     if (batchId.exists(_.trim.isEmpty)) throw new IllegalArgumentException("--batch-id must not be empty")
